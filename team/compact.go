@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zucchiniEvader/baggy/agent"
 	"github.com/zucchiniEvader/baggy/provider/catalog"
@@ -18,7 +19,7 @@ import (
 type Compaction struct {
 	// Window is the model's context window; nil looks it up in the catalog.
 	Window func(model string) int
-	// Threshold is the share of the window a request may fill before it
+	// Threshold is the share of the room a request may fill before it
 	// compacts while the provider's prompt cache is likely warm (0.8 when
 	// zero), and Cold the share once it has likely expired (none when
 	// zero): a request after the cache expired pays for its whole context
@@ -28,9 +29,14 @@ type Compaction struct {
 	// CacheTTL is how long the provider keeps a prompt cached after a call
 	// reads it (five minutes when zero).
 	CacheTTL time.Duration
-	// Policy, when set, gives Threshold, Cold and CacheTTL at each call
-	// instead, as preferences that change while the app runs.
-	Policy func() (threshold, cold float64, ttl time.Duration)
+	// MaxTokens caps the room the shares are of: the window, or this when
+	// it is smaller (none when zero). A model with a million-token window
+	// would otherwise carry 800k tokens to every call before compacting,
+	// and resend all of them after a pause.
+	MaxTokens int
+	// Policy, when set, gives Threshold, Cold, CacheTTL and MaxTokens at
+	// each call instead, as preferences that change while the app runs.
+	Policy func() Limits
 	// NoFlush skips the memory flush that runs first.
 	NoFlush bool
 	// FlushTimeout bounds the flush (two minutes when zero).
@@ -66,6 +72,29 @@ func (c *Compaction) window(model string) int {
 	return catalog.Window(model)
 }
 
+// Limits are the preferences compaction reads at each call; see
+// Compaction's fields of the same names.
+type Limits struct {
+	Threshold, Cold float64
+	CacheTTL        time.Duration
+	MaxTokens       int
+}
+
+func (c *Compaction) limits() Limits {
+	if c.Policy != nil {
+		return c.Policy()
+	}
+	return Limits{Threshold: c.Threshold, Cold: c.Cold, CacheTTL: c.CacheTTL, MaxTokens: c.MaxTokens}
+}
+
+// room is what the shares are of: the model's window, capped by max.
+func room(window, max int) int {
+	if max > 0 && max < window {
+		return max
+	}
+	return window
+}
+
 func or(v, def float64) float64 {
 	if v <= 0 {
 		return def
@@ -76,12 +105,8 @@ func or(v, def float64) float64 {
 // compactor is the Compact hook of a turn.
 // limit is the share of the window a request may fill, given how long
 // ago the bot last called the model in the chat.
-func (c *Compaction) limit(since time.Duration) float64 {
-	threshold, cold, ttl := c.Threshold, c.Cold, c.CacheTTL
-	if c.Policy != nil {
-		threshold, cold, ttl = c.Policy()
-	}
-	threshold = or(threshold, 0.8)
+func (l Limits) limit(since time.Duration) float64 {
+	threshold, cold, ttl := or(l.Threshold, 0.8), l.Cold, l.CacheTTL
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
@@ -115,15 +140,13 @@ func (t *Team) compactor(b store.Bot, chat store.Chat, model agent.Model, modelI
 			since = 0 // a first call: nothing was cached to lose
 		}
 		last = t.now()
+		lim := c.limits()
 		window := c.window(modelID)
-		fixed := agent.TextTokens(system)
-		for _, tl := range tools {
-			fixed += agent.TextTokens(tl.Description()) + agent.TextTokens(string(tl.Schema()))
-		}
-		if !force && fixed+agent.EstimateTokens(msgs) < int(c.limit(since)*float64(window)) {
+		space := room(window, lim.MaxTokens)
+		if !force && requestTokens(system, tools, msgs) < int(lim.limit(since)*float64(space)) {
 			return nil, false
 		}
-		k := cutPoint(msgs, int(or(c.Keep, 0.25)*float64(window)))
+		k := cutPoint(msgs, int(or(c.Keep, 0.25)*float64(space)))
 		if k <= 0 {
 			return nil, false
 		}
@@ -148,6 +171,23 @@ func (t *Team) compactor(b store.Bot, chat store.Chat, model agent.Model, modelI
 		// messages before it on some models, goes.
 		return append([]agent.Message{m}, withoutThinking(msgs[k:])...), true
 	}
+}
+
+// requestTokens guesses what a call would send. A reply's usage already
+// counts the system prompt and the tool schemas it went with, so they are
+// added only to a guess with no usage to go on.
+func requestTokens(system string, tools []tool.Tool, msgs []agent.Message) int {
+	n := agent.EstimateTokens(msgs)
+	for _, m := range msgs {
+		if m.Role == agent.RoleAssistant && m.Usage.Context() > 0 {
+			return n
+		}
+	}
+	n += agent.TextTokens(system)
+	for _, tl := range tools {
+		n += agent.TextTokens(tl.Description()) + agent.TextTokens(string(tl.Schema()))
+	}
+	return n
 }
 
 // cutPoint is where the kept part starts: the oldest user message (not a
@@ -193,10 +233,8 @@ func (t *Team) flush(ctx context.Context, b store.Bot, model agent.Model, system
 // summarize asks the model for a summary of msgs as a transcript in text,
 // which any model reads whoever wrote it.
 func summarize(ctx context.Context, model agent.Model, msgs []agent.Message, window int) (string, error) {
-	text := Transcript(msgs)
-	if max := window * 2; len(text) > max { // about half the window in tokens
-		text = "[…]\n" + text[len(text)-max:]
-	}
+	text := fitTranscript(msgs, window*2) // about half the window in tokens
+
 	req := agent.Message{Role: agent.RoleUser, Parts: []agent.Part{{Kind: agent.PartText, Text: fmt.Sprintf(summaryPrompt, text)}}}
 	reply := model.Call(ctx, summarySystem, []agent.Message{req}, nil, func(agent.Event) {})
 	if reply.StopReason == agent.StopError || reply.StopReason == agent.StopAborted {
@@ -210,6 +248,30 @@ func summarize(ctx context.Context, model agent.Model, msgs []agent.Message, win
 		return "", errors.New("the summary is empty")
 	}
 	return s, nil
+}
+
+// fitTranscript is msgs as a transcript of at most max bytes. What does not
+// fit goes from the start of the conversation, but an earlier summary
+// leading it stays: it stands for everything before it, and losing it would
+// lose all of that.
+func fitTranscript(msgs []agent.Message, max int) string {
+	head := ""
+	if len(msgs) > 0 && msgs[0].Kind == KindCompaction {
+		head, msgs = Transcript(msgs[:1]), msgs[1:]
+	}
+	rest := Transcript(msgs)
+	budget := max - len(head)
+	if budget < max/2 {
+		budget = max / 2
+	}
+	if len(rest) > budget {
+		cut := len(rest) - budget
+		for cut < len(rest) && !utf8.RuneStart(rest[cut]) {
+			cut++
+		}
+		rest = "[…]\n" + rest[cut:]
+	}
+	return head + rest
 }
 
 func errorText(m agent.Message) string {

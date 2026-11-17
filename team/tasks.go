@@ -721,15 +721,13 @@ func (t *Team) taskCompactor(taskID string, model agent.Model, modelID, system s
 		return nil
 	}
 	return func(ctx context.Context, msgs []agent.Message, force bool) ([]agent.Message, bool) {
+		lim := c.limits()
 		window := c.window(modelID)
-		fixed := agent.TextTokens(system)
-		for _, tl := range tools {
-			fixed += agent.TextTokens(tl.Description()) + agent.TextTokens(string(tl.Schema()))
-		}
-		if !force && fixed+agent.EstimateTokens(msgs) < int(c.limit(0)*float64(window)) {
+		space := room(window, lim.MaxTokens)
+		if !force && requestTokens(system, tools, msgs) < int(lim.limit(0)*float64(space)) {
 			return nil, false
 		}
-		k := cutPoint(msgs, int(or(c.Keep, 0.25)*float64(window)))
+		k := cutPoint(msgs, int(or(c.Keep, 0.25)*float64(space)))
 		if k <= 0 {
 			return nil, false
 		}

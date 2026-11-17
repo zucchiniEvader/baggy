@@ -219,19 +219,28 @@ func (h *Host) ClaudeCodeMissing() string {
 	return ""
 }
 
+// DefaultContextMax is the room a chat's context has by default, whatever
+// the model's window: past it a million-token window only makes requests
+// slow and dear.
+const DefaultContextMax = 200000
+
 // Policy is team.Compaction's Policy over the preferences: the share of the
-// window a chat may fill while the cache is warm and once it has expired,
-// and how long a provider keeps the cache.
-func (h *Host) Policy() (warm, cold float64, ttl time.Duration) {
-	warm, cold, ttl = 0.8, 0.4, 5*time.Minute
+// room a chat may fill while the cache is warm and once it has expired, how
+// long a provider keeps the cache, and the room's cap (pref.context_max,
+// "0" for the window alone).
+func (h *Host) Policy() team.Limits {
+	l := team.Limits{Threshold: 0.8, Cold: 0.4, CacheTTL: 5 * time.Minute, MaxTokens: DefaultContextMax}
 	if v, err := strconv.ParseFloat(h.Store.Setting("pref.compact_warm"), 64); err == nil && v > 0 {
-		warm = v
+		l.Threshold = v
 	}
 	if v, err := strconv.ParseFloat(h.Store.Setting("pref.compact_cold"), 64); err == nil && v >= 0 {
-		cold = v
+		l.Cold = v
 	}
 	if v, err := time.ParseDuration(h.Store.Setting("pref.cache_ttl")); err == nil && v > 0 {
-		ttl = v
+		l.CacheTTL = v
 	}
-	return warm, cold, ttl
+	if v, err := strconv.Atoi(h.Store.Setting("pref.context_max")); err == nil && v >= 0 {
+		l.MaxTokens = v
+	}
+	return l
 }

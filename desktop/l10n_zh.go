@@ -412,6 +412,10 @@ var zh = map[string]string{
 	"Once the cache has expired":                                      "缓存过期后",
 	"Summarize sooner, on the first request after a pause.":           "停顿之后的第一次请求前,提早压缩。",
 	"The cache lasts": "缓存保留",
+	"At most":         "上限",
+	"A larger window counts as this much: a million-token model need not resend a million tokens.": "更大的窗口按这么多算:百万窗口的模型不必每次重发上百万 token。",
+	"The whole window": "整个窗口",
+	"%dk tokens":       "%dk token",
 	"Anthropic keeps it 5 minutes (or an hour, paid); OpenAI about 5 to 10; DeepSeek for hours.": "Anthropic 保留 5 分钟(付费可 1 小时);OpenAI 约 5–10 分钟;DeepSeek 可保留数小时。",
 	// New Bot's templates (store.Templates, store.GroupTemplates).
 	"Start from a template, then change anything before you create it.": "从模板开始,创建前可以改任何地方。",

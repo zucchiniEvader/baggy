@@ -544,7 +544,15 @@ var (
 	warmShares = []float64{0.5, 0.6, 0.7, 0.8, 0.9}
 	coldShares = []float64{0, 0.3, 0.4, 0.5, 0.6}
 	cacheTTLs  = []time.Duration{5 * time.Minute, time.Hour, 24 * time.Hour}
+	maxRooms   = []int{64000, 128000, 200000, 400000, 0}
 )
+
+func roomLabel(n int) string {
+	if n == 0 {
+		return L("The whole window")
+	}
+	return L("%dk tokens", n/1000)
+}
 
 func shareLabel(v float64) string {
 	if v == 0 {
@@ -601,6 +609,11 @@ func (a *app) contextSettings(c *ui.Context) {
 		func() {
 			settingRow(c, L("The cache lasts"), L("Anthropic keeps it 5 minutes (or an hour, paid); OpenAI about 5 to 10; DeepSeek for hours."), func() {
 				changed = choose(c, &pr.cacheTTL, cacheTTLs, ttlLabel) || changed
+			})
+		},
+		func() {
+			settingRow(c, L("At most"), L("A larger window counts as this much: a million-token model need not resend a million tokens."), func() {
+				changed = choose(c, &pr.contextMax, maxRooms, roomLabel) || changed
 			})
 		},
 	)

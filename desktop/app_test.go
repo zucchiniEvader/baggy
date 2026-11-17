@@ -886,8 +886,8 @@ func TestAttachDoesNotBlockTheFrame(t *testing.T) {
 
 func TestContextSettings(t *testing.T) {
 	h := newHarness(t, script(func(string, []agent.Message) agent.Message { return say("ok") }))
-	if w, c, ttl := h.host.Policy(); w != 0.8 || c != 0.4 || ttl != 5*time.Minute {
-		t.Fatalf("defaults %v %v %v", w, c, ttl)
+	if l := h.host.Policy(); l.Threshold != 0.8 || l.Cold != 0.4 || l.CacheTTL != 5*time.Minute || l.MaxTokens != host.DefaultContextMax {
+		t.Fatalf("defaults %+v", l)
 	}
 	h.a.openSettings(paneModels)
 	st := ui.NewTester(h.a.settingsRoot, 800, 900)
@@ -901,10 +901,20 @@ func TestContextSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Frame()
-	if _, c, _ := h.host.Policy(); c != 0.3 || h.st.Setting("pref.compact_cold") != "0.30" {
-		t.Fatalf("cold %v, stored %q", c, h.st.Setting("pref.compact_cold"))
+	if l := h.host.Policy(); l.Cold != 0.3 || h.st.Setting("pref.compact_cold") != "0.30" {
+		t.Fatalf("cold %v, stored %q", l.Cold, h.st.Setting("pref.compact_cold"))
 	}
-	if p := loadPrefs(h.st); p.compactCold != 0.3 || p.compactWarm != 0.8 || p.cacheTTL != 5*time.Minute {
+	if err := st.Click("200k tokens"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ChooseMenuItem("The whole window"); err != nil {
+		t.Fatal(err)
+	}
+	st.Frame()
+	if l := h.host.Policy(); l.MaxTokens != 0 || h.st.Setting("pref.context_max") != "0" {
+		t.Fatalf("cap %v, stored %q", l.MaxTokens, h.st.Setting("pref.context_max"))
+	}
+	if p := loadPrefs(h.st); p.compactCold != 0.3 || p.compactWarm != 0.8 || p.cacheTTL != 5*time.Minute || p.contextMax != 0 {
 		t.Fatalf("reloaded %+v", p)
 	}
 }

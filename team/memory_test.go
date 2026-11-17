@@ -2,9 +2,11 @@ package team
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zucchiniEvader/baggy/agent"
 	"github.com/zucchiniEvader/baggy/memory"
@@ -148,8 +150,8 @@ func TestWhen(t *testing.T) {
 }
 
 func TestCompactionWaitsForTheCacheToExpire(t *testing.T) {
-	c := &Compaction{Threshold: 0.8, Cold: 0.4, CacheTTL: 5 * time.Minute}
-	if c.limit(time.Minute) != 0.8 || c.limit(10*time.Minute) != 0.4 || (&Compaction{}).limit(time.Hour) != 0.8 {
+	c := (&Compaction{Threshold: 0.8, Cold: 0.4, CacheTTL: 5 * time.Minute}).limits()
+	if c.limit(time.Minute) != 0.8 || c.limit(10*time.Minute) != 0.4 || (Limits{}).limit(time.Hour) != 0.8 {
 		t.Fatal("limits")
 	}
 	// A chat at half the window (with the prompt and the tools, over 60%):
@@ -185,5 +187,73 @@ func TestCompactionWaitsForTheCacheToExpire(t *testing.T) {
 	f.team.Wait()
 	if !compacted() {
 		t.Fatal("not compacted after the cache expired")
+	}
+}
+
+func TestRequestTokensCountsThePromptOnce(t *testing.T) {
+	system := strings.Repeat("s", 4000) // 1000 tokens
+	user := agent.Message{Role: agent.RoleUser, Parts: []agent.Part{{Kind: agent.PartText, Text: strings.Repeat("u", 400)}}}
+	if n := requestTokens(system, nil, []agent.Message{user}); n < 1100 {
+		t.Fatalf("no usage: %d, the prompt not counted", n)
+	}
+	// The reply's usage already holds the prompt it was sent with.
+	reply := agent.Message{Role: agent.RoleAssistant, Usage: agent.Usage{Input: 1200, Output: 10}}
+	if n := requestTokens(system, nil, []agent.Message{user, reply, user}); n != 1210+agent.MessageTokens(user) {
+		t.Fatalf("with usage: %d", n)
+	}
+}
+
+func TestMaxTokensCapsTheWindow(t *testing.T) {
+	// A million-token window, a chat of about 6000 tokens: under 80% of the
+	// window by far, but over 80% of a 6000-token cap.
+	model := &summarizing{reply: func(msgs []agent.Message) agent.Message { return say("ok") }}
+	f := setup(t, model)
+	limits := Limits{Threshold: 0.8, MaxTokens: 0}
+	f.team.Compaction = &Compaction{Window: func(string) int { return 1000000 }, Keep: 0.1, NoFlush: true,
+		Policy: func() Limits { return limits }}
+	a := f.bot(t, "A")
+	dm, _ := f.st.DMOf(a.ID)
+	for i := 0; i < 3; i++ {
+		f.st.Append(dm.ID, store.User, "", store.Meta{}, agent.Message{ID: store.NewID("msg"), Role: agent.RoleUser, Parts: []agent.Part{{Kind: agent.PartText, Text: strings.Repeat("word ", 1600)}}})
+		f.st.Append(dm.ID, a.ID, "t", store.Meta{}, say("ok"))
+	}
+	compactions := func() int {
+		es, _ := f.st.Messages(dm.ID, 0)
+		n := 0
+		for _, e := range es {
+			if e.Msg.Kind == KindCompaction {
+				n++
+			}
+		}
+		return n
+	}
+	f.team.Send(dm.ID, "next", nil, nil)
+	f.team.Wait()
+	if compactions() != 0 {
+		t.Fatal("compacted under the window with no cap")
+	}
+	limits.MaxTokens = 6000
+	f.team.Send(dm.ID, "again", nil, nil)
+	f.team.Wait()
+	if compactions() != 1 {
+		t.Fatal("not compacted past the cap")
+	}
+}
+
+func TestFitTranscriptKeepsTheEarlierSummary(t *testing.T) {
+	summary := agent.Message{Role: agent.RoleUser, Kind: KindCompaction, Parts: []agent.Part{{Kind: agent.PartText, Text: "EARLIER NOTES"}}}
+	msgs := []agent.Message{summary}
+	for i := 0; i < 50; i++ {
+		msgs = append(msgs, agent.Message{Role: agent.RoleUser, Parts: []agent.Part{{Kind: agent.PartText, Text: fmt.Sprintf("第 %d 条:%s", i, strings.Repeat("长", 100))}}})
+	}
+	got := fitTranscript(msgs, 4000)
+	if !strings.HasPrefix(got, "Earlier summary:\nEARLIER NOTES") || !strings.Contains(got, "[…]") || !strings.Contains(got, "第 49 条") || strings.Contains(got, "第 0 条") {
+		t.Fatalf("transcript: %.200q", got)
+	}
+	if len(got) > 4000+len("[…]\n") || !utf8.ValidString(got) {
+		t.Fatalf("%d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+	if short := fitTranscript(msgs[:3], 4000); short != Transcript(msgs[:3]) {
+		t.Fatal("a transcript that fits was cut")
 	}
 }

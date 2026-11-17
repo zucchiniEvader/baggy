@@ -3,6 +3,8 @@ package main
 import (
 	"strconv"
 	"time"
+
+	"github.com/zucchiniEvader/baggy/host"
 )
 
 // prefs are the app's preferences, kept in the store's settings.
@@ -16,6 +18,7 @@ type prefs struct {
 	// a provider keeps the cache.
 	compactWarm, compactCold float64
 	cacheTTL                 time.Duration
+	contextMax               int    // the cap on the window the shares are of; 0: none
 	language                 string // "Auto", "English", "中文"
 	sideWidth                float32
 	inspector                bool
@@ -64,6 +67,10 @@ func loadPrefs(st Store) *prefs {
 	if v, err := time.ParseDuration(st.Setting("pref.cache_ttl")); err == nil && v > 0 {
 		p.cacheTTL = v
 	}
+	p.contextMax = host.DefaultContextMax
+	if v, err := strconv.Atoi(st.Setting("pref.context_max")); err == nil && v >= 0 {
+		p.contextMax = v
+	}
 	p.inspector = get("pref.inspector", false)
 	if l := st.Setting("pref.language"); l != "" {
 		p.language = l
@@ -87,6 +94,7 @@ func (p *prefs) save() {
 	p.st.SetSetting("pref.compact_warm", strconv.FormatFloat(p.compactWarm, 'f', 2, 64))
 	p.st.SetSetting("pref.compact_cold", strconv.FormatFloat(p.compactCold, 'f', 2, 64))
 	p.st.SetSetting("pref.cache_ttl", p.cacheTTL.String())
+	p.st.SetSetting("pref.context_max", strconv.Itoa(p.contextMax))
 	p.st.SetSetting("pref.inspector", b(p.inspector))
 	p.st.SetSetting("pref.language", p.language)
 	p.st.SetSetting("pref.side_width", strconv.FormatFloat(float64(p.sideWidth), 'f', 0, 32))
