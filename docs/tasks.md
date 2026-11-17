@@ -1,0 +1,93 @@
+# Tasks
+
+A task is a piece of work a bot does on its own, outside any chat, after `../eta`'s task board: it runs in a session of its own that outlives the chat and a restart, ends each run with a report (`finish_task`), and carries on in the same session when someone comments. A chat turn is for answering, looking things up and quick checks; a task is for work of many steps, work that takes long, or work the user should review before it counts. Delegation (`team.md`) stays what it was: workers that run side by side for one turn's research and report together, kept in memory.
+
+## Store
+
+`store.Task`: a number (`#12`, never handed out again, the highest kept in the `task.last_num` setting), title, brief (the goal, what is decided, where, how to check it: all the executor knows), status, the executor (`BotID`), who made it (`CreatedBy`: a bot, or `store.User`), the chat it came from (`ChatID`, where its reports go and its approvals wait), the folder it works in (`Dir`), with a worktree the checkout (`Repo`) and branch (`Branch`) it was made from, whether the coding goes to Claude Code (`ClaudeCode`) and that session (`Session`), the newest report (`Summary`), for a task taken on from an assignment, the coordinator (`AssignedBy`) and the assignment (`Assignment`; one task per assignment), the task it is a subtask of (`Parent`), and when it was archived and by whom (`Archived`, `ArchivedBy`: `auto`, the user or a bot).
+
+| Table | Holds |
+| --- | --- |
+| `tasks` | the tasks |
+| `task_runs` | `store.TaskRun`: one attempt at a task: `queued`, `running`, `done` (it called `finish_task`), `failed`, `stopped`; why it failed or stopped (`Reason`, `restart` when the app stopped under it); the run it carries on from (`Continues`); its times and how many tool calls it made. The table is the queue |
+| `task_events` | the timeline: `comment` (the executor reads it), `note` (the executor's own line, `task_note`), `status`, `run`, `report`, `archive` |
+| `task_messages` | the executor's session: every message its runs said and did, a compaction summary first once it outgrew its window |
+| `task_assignments` | `store.Assignment`: a coordinator's instruction to a teammate (`By`, `To`), the chat it was given in (`Chat`) and its words |
+| `task_deps` | `store.TaskDep`: an edge of the graph, `TaskID` waits for `DependsOn` (`RequireDone`: done only); both ends cascade on delete. Deleting a parent leaves its subtasks with none |
+
+Statuses: `backlog` (kept, nothing runs), `queued` (a run waits for a slot), `running`, `review` (the executor reported it done: the user accepts it or comments), `blocked` (the executor needs the user, or a run was stopped), `failed` (the last run failed), `done` (accepted), `cancelled`.
+
+## Running (`team`)
+
+`Team.StartTasks()` (the host's `Start`, with the routines) picks up what the last run of the app left, then runs the queue; runs queued before it wait. `pumpTasks` starts queued runs oldest first while slots are free (`TaskSlots`, the `pref.task_slots` setting, `DefaultTaskSlots` two), one run per task at a time; it runs whenever the answer may change (a run queued or ended). `TaskWaiting` says why a queued run waits.
+
+A run is an `agent.Run` of the executor's: its description, model and `Team.Tools` in the task's folder, with `Team.Retry`, its calls through `Approve` as the executor's in the chat the task came from (so they wait in that chat's bar), and a compaction of its own over the session (`taskCompactor`: the chat's limits and summary, the result kept as the session). Its system prompt (`taskSystem`) names the task and who handed it over, the folder and the day, the executor's description, and how to work: decide alone and say what was assumed, stay inside the task, check the work, follow comments, end every run with `finish_task`; with a worktree, commit on its branch and never merge or push unless the task says so. A run may work `TaskTimeout` (an hour).
+
+The first message of a run is the task itself (`Task #12: Title` and the brief) the first time and after a rerun; else what happened since the last run: carried on, stopped, or cut off by a restart (check where things stand, a file may be half-written), and every comment written since. Every message the run makes is stored as it ends, so a restart loses nothing it said.
+
+Tools of a run, beside the executor's own: `finish_task(outcome: done | blocked, summary)`, `task_note(text)`, and with `ClaudeCode` (and `Team.ClaudeCode` set) a `claude_code(task, new_session?)` that waits for Claude Code to end and returns its report, continuing the task's Claude Code session (kept on the task) unless asked for a new one; its steps show as the run's. No team, memory, routine or task tools.
+
+**The end of a run.**
+
+- `finish_task` done: the run is `done`, the task `review`, the summary its report; blocked: the task is `blocked`.
+- A run that stops without it is told once (`nudgeText`) and runs again; still none, and it fails ("it ended without finish_task").
+- An error reply, the timeout, a missing bot, folder or provider: the run and the task fail.
+- Stopped (`StopTask`): the run is `stopped`, the task `blocked`; a comment carries it on. Accepted or cancelled while it works: the run stops and the status stays.
+
+A report, a block or a failure goes into the chat the task came from (its executor's DM when that chat is gone) from `store.System`, waking the bot there (in a group, its creator, else its executor): a first line that stands alone, `[Task #12 "Title" (task-…): ready for review.]`, which is all the desktop shows of it, then the summary, where the work is (a worktree's branch, nothing merged), and what to do next. A stopped run tells no one.
+
+**Comments** (`CommentTask`) always count. While a run works, the comment reaches it at its next model call, through the run's steering queue. A task in `review`, `blocked` or `failed` carries on with it: a new run continuing the last, in the same session. A queued run reads it when it starts. On a task `done`, `cancelled` or in the `backlog` it is only kept.
+
+**Moves.** `SetTaskStatus`: `done` (accept), `cancelled` (both stop a run at work and drop queued ones), `backlog` (not while it works), `queued` (start, or carry on without a comment). `StopTask` stops the run at work, or the queued one (back to `blocked`, or the `backlog` when it never ran). `RerunTask` starts over: a new session that remembers nothing, the Claude Code session dropped too; a comment carries on with memory instead. `DeleteTask` removes one not at work.
+
+**A restart.** `StopTasks` (the host's `Close`) stops the runs at work and leaves them `running`. `StartTasks` marks each such run `failed` with reason `restart` and queues a run that continues it, told it was cut off; a task cut off more than `maxRestartResumes` (two) times in a row fails instead, and its chat is told. A task left `running` with no run (a crash between two writes) fails.
+
+**Worktrees.** `worktree: true` on a git checkout makes `baggy/task-<n>` from its `HEAD` (or checks out that branch when it is there) at `<data>/worktrees/task-<n>`, outside the checkout so its `git status` stays clean; the task works there. Nothing removes a worktree: merging, opening a pull request or throwing it away comes after review. A folder that is not a checkout is refused when the task is made.
+
+## The graph
+
+After `../eta`'s `tasks/graph.ts`, every rule in one pure place, `team/graph.go` (`Graph`, from `LoadGraph`), which the queue, the tools, the host and the desktop all ask:
+
+- **An edge** says a task's work does not start before another is resolved: in `review` or `done` (only `done` with `RequireDone`). Only a first run and a rerun wait (`Continues == ""`); a comment carrying a task on, or a restart, does not. `pumpTasks` skips a queued run whose `Gate` is not open, and `TaskWaiting` says why (`waits for #2, #5`).
+- **A cancelled task** waited for never resolves: the task stays queued, its timeline says so, and `TaskWaiting` asks for the edge to be removed or the task cancelled.
+- **A task with subtasks** is a stage: it never runs (its queued runs are dropped when it gets its first subtask; a task at work cannot take one), and its status is its subtasks' (`Derive`, cancelled ones left out): all done → done; all in review or done → review; one working → running; one blocked → blocked; one failed → failed; some ready → running; one queued → queued; else backlog; none left → blocked. `setStatus` derives every parent up again (`derive`, one at a time); a cancelled parent stays cancelled.
+- **A subtask inherits** what its parents wait for (`HeldBy`), so a stage that waits for another holds all of its work back; and waiting for a stage is waiting for all of its subtasks, the ones added later too.
+- **No cycles**, counted the way work waits (a task waits for the leaves under what it waits for): `CheckDep` and `CheckParent` refuse one and name it, `#1 → #2 → #1`; also a task waiting for itself, its parent or its subtask, or for a cancelled task.
+- **Steps** (`PlanOf`, for a stage's subtasks): one that waits for none of the others is step 1, any other one step after the latest it waits for; the tasks of a step run side by side. The critical path is the longest chain.
+
+What it changes:
+
+- **Reports.** A subtask ready for review does not report; once every subtask is (the stage derives `review`), the highest stage that did reports once, with each subtask's summary (`stageReport`). Blocked and failed subtasks report as any task does. Accepting a stage accepts each subtask in review; cancelling it cancels them all; starting it starts those in the backlog; stopping it stops those at work; it cannot be rerun, and a comment on it is only kept.
+- **A subtask** reports to its stage's chat and coordinator (`ChatID`, `AssignedBy` taken from the parent), and works in the stage's folder (its checkout, for a stage with a worktree) unless told otherwise.
+- **The first message** of a run says which stage the task is part of (with its brief) and what it builds on: each task waited for (the leaves of a stage), its status, branch and report (`taskContext`).
+- **Worktrees** are made when the work starts, not when the task is made: from the branch of the one task it waits for when that one has a worktree of the same checkout, no subtasks, and is not done yet (it is not merged); else from `HEAD` (`worktreeBase`).
+
+The tool: `create` takes `parent` and `depends_on: [{task, require_done}]`; `edit` takes `parent` (`"none"` for none), `depends_on` to add and `remove_depends_on`. A stage is made with `start: false`, then its subtasks. `list` nests subtasks under their stage with `part of #1`, `2 of 3 subtasks ready`, `after #2, #3`; `get` adds the stage, what it waits for and in what state, what waits for it, and the subtasks step by step. A coordinator's `assign` description asks for a tree for work in stages: the task taken on from the assignment is the stage. `team.SetTaskParent`, `AddTaskDep` and `RemoveTaskDep` are the same moves for the host.
+
+## Archiving
+
+After `../eta`'s `tasks/archiver.ts`: a task put away is off the board, its lists and the inspector (`TaskFilter.OnBoard`) but kept, and anything new on its timeline but archiving itself brings it back (`store.AddTaskEvent`, with a line saying so). `Team.ArchiveStale(days, now)` archives every task closed and quiet for `days` (no timeline line and no change since), with no run left and nothing open waiting for it, and only with the whole of its tree: its subtasks and its parents must be able to go too, so an open stage keeps its done subtasks on its plan. The host sweeps when it starts and every hour (`Host.archiver`, stopped by `Close`) after `pref.task_archive_days`: 3, 7 (the default, `DefaultArchiveDays`) or 30 days, or `never`. `ArchiveTask` (a closed task, with its subtasks, all closed) and `UnarchiveTask` (with its subtasks) are the user's moves; the tool's `list` with `all` marks archived ones.
+
+## Coordinators
+
+After `../eta`'s Captain, a bot that coordinates never creates a task nor does one. `Team.Coordinator` says which bots coordinate; by default (`IsCoordinator`) a bot made from Chef's template. `CreateTask` refuses a coordinator as the executor and as the creator, whoever asks (a bot's `tasks create`, a teammate naming it as `bot`, the user), and a run whose executor coordinates fails before it starts.
+
+A coordinator hands work over with `tasks assign(bot, text)`: an assignment stored in `task_assignments` and delivered to the teammate (`assign`), in the group when the teammate is a member of the coordinator's current one (from `store.System`, mentioning it), else in its DM as a `message_bot` delivery is (`From`, `Hops`, `ReplyIn`, so its answer comes back). The delivery reads `[Assignment asg-… from Chef (id …)]`, the words, and how to take it on: `tasks create` with that assignment, the brief written in full, done by the teammate itself. A task made that way is created and done by the teammate, with no `bot`; its reports go to the chat the coordinator assigned it from and, in a group, mention the coordinator first; and the coordinator's list (`TaskFilter.Bot`) holds it. Only the bot the assignment was given to takes it on, once: a second `create` for it is refused and names the task to comment on instead. A coordinator assigning itself or another coordinator is refused; assignments count as hops (`MaxHops`).
+
+A coordinator does no work itself in a turn either: it has no `delegate` and no `claude_code` (Claude Code's switch on it does nothing), so it answers, plans and hands out. Chef's description (`store.ChefDescription`) says so; a migration gave it to every Chef that still had the old words, and leaves one the user rewrote alone.
+
+Everything else a coordinator keeps: `list` (every open task, not only its own), `get`, `comment`, `accept`, `cancel`, `stop`, `start`, `rerun`, `edit`, on any task.
+
+## The tool
+
+Every chat turn has `tasks { action: create | list | get | comment | accept | cancel | stop | start | rerun | edit, task?, title?, brief?, bot?, folder?, worktree?, claude_code?, start?, assignment?, parent?, depends_on?, remove_depends_on?, text?, all? }` (a task by id or `#number`; a coordinator's has `assign` in place of `create`, so its schema refuses a create before the tool runs), and a Tasks section in its system prompt (a coordinator's says it assigns and lists every open task): when work is a task, to agree on it and write the brief in full, to check a report before telling the user, and the bot's open tasks (made or done by it), at most ten. `create` makes a task done by the bot or a teammate (`bot`), in `folder` (a full path, `~` allowed; the executor's working folder when left out), with a worktree, with the coding on Claude Code unless `claude_code: false` (the executor's switch decides by default), started unless `start: false`. `list` gives the bot's open ones, or every task with `all`; `get` a task in full: brief, last report, recent steps, runs and timeline.
+
+## The host and the desktop
+
+`host.Host` has `TaskBoard(closed, archived)` (the open tasks and the closed subtasks of an open stage, every closed task with `closed`, archived ones with `archived`; the edges, why each queued one waits, `NeedsYou`: a task in review that is no subtask, and one blocked or failed that has no subtasks; and how many are archived), `ArchiveTask`, `UnarchiveTask`, `TaskList(bot, all)`, `TaskDetail(id)` (the task, its runs and timeline, the run at work with its last steps, why it waits; its stage, what it waits for as `TaskLink`s with their state, what waits for it, its subtasks in steps), `CommentTask`, `SetTaskStatus`, `StopTask`, `RerunTask`, `DeleteTask`, `SetTaskParent`, `AddTaskDep` and `RemoveTaskDep`, each the user's, and so over `remote` for a desktop on a server (`EventTask` tells the window something changed).
+
+A bot's inspector has a Tasks section above Routines: its open tasks, those that wait on the user first (Needs you, Ready for review, Failed, Working, Queued, Backlog), each with its status as an icon (orange where it waits on the user, red failed, a spinner at work) and its executor when another bot and who assigned it; a coordinator's says it does no tasks itself while it has none. A row opens the task's sheet: its status, executor and why it waits; the folder (and branch), Claude Code, who handed it over, who assigned it; the run at work with its last steps and words; the last report, the brief; Part of, Waits for (each with its state, and Remove for its own edges), Waited for by, and a stage's subtasks as Step 1 · side by side, Step 2 · after step 1, each row opening that task's sheet; the timeline; a comment field (not on a stage); and Delete (not while it works), Cancel Task, Stop, Start Over (failed, blocked, in review), Comment, and Start (backlog) or Accept (review).
+
+**The Tasks page** (`desktop/tasks_page.go`), after eta's board: Tasks in the sidebar, under the search, with a badge of `NeedsYou` (chosen, it shows in the gray, never the accent: only the pointer chooses it), opens it in place of the chat (`app.page`; a chat chosen takes the window back, and the inspector hides meanwhile). Its bar: how many wait on you, List or Plan, Done by (every bot but coordinators), and More: Show Closed, Show Archived (n), and how long a closed task stays quiet before it is archived. The sheet of a closed task has Archive, of an archived one Unarchive. The list groups by status, those that wait on the user first, each row with its status, executor, stage, subtasks ready, and why it waits; the plan has a card per top-level stage with its subtasks in steps (Step 1 · side by side, Step 2 · after step 1, the critical path marked), then the tasks that are part of no stage, in steps of their own. A row opens the task's sheet. The board is read once and again after a task event (`boardPage.stale`), not every frame.
+
+Tests: `team/tasks_test.go` (a run that reports, a comment carrying on in the same session, the nudge and the failure without `finish_task`, the slot limit, stop, carry on and rerun, a restart carried on, the worktree, a coordinator assigning in its DM and in a group and refused a task of its own) `team/graph_test.go` (the rules, a stage whose subtasks run side by side before what waits for it, one stage report, accepting a stage, a refused cycle, a cancelled dependency that holds until removed, a worktree built on the branch it waits for, the tool building and showing a tree), `TestArchiveStale`, and `desktop`'s `TestTaskInspectorAndSheet`, `TestTaskSheetShowsThePlan`, `TestTasksPage` and `TestTaskArchiveFromTheSheet`.

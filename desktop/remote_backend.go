@@ -279,6 +279,10 @@ func (s remoteStore) RemoveMember(chatID, botID string) error {
 func (s remoteStore) SetOwner(chatID, botID string) error {
 	return s.r.write("Store.SetOwner", []any{chatID, botID})
 }
+func (s remoteStore) SetGroupFolder(chatID, folder string) error {
+	return s.r.write("Store.SetGroupFolder", []any{chatID, folder})
+}
+
 func (s remoteStore) SetGroupInfo(chatID, title, description string) error {
 	return s.r.write("Store.SetGroupInfo", []any{chatID, title, description})
 }
@@ -391,6 +395,44 @@ func (h remoteHost) SaveMemory(botID, was, text string) error {
 		return memory.ErrChanged
 	}
 	return err
+}
+
+func (h remoteHost) TaskList(botID string, all bool) (out []store.Task, err error) {
+	return out, h.r.read("Host.TaskList", []any{botID, all}, &out)
+}
+func (h remoteHost) TaskDetail(id string) (out host.TaskDetail, err error) {
+	return out, h.r.read("Host.TaskDetail", []any{id}, &out)
+}
+func (h remoteHost) CommentTask(id, text string) error {
+	return h.r.write("Host.CommentTask", []any{id, text})
+}
+func (h remoteHost) SetTaskStatus(id, status string) error {
+	return h.r.write("Host.SetTaskStatus", []any{id, status})
+}
+func (h remoteHost) StopTask(id string) error  { return h.r.write("Host.StopTask", []any{id}) }
+func (h remoteHost) RerunTask(id string) error { return h.r.write("Host.RerunTask", []any{id}) }
+func (h remoteHost) DeleteTask(id string) error {
+	return h.r.write("Host.DeleteTask", []any{id})
+}
+
+func (h remoteHost) SetTaskParent(id, parent string) error {
+	return h.r.write("Host.SetTaskParent", []any{id, parent})
+}
+
+func (h remoteHost) AddTaskDep(id, on string, requireDone bool) error {
+	return h.r.write("Host.AddTaskDep", []any{id, on, requireDone})
+}
+
+func (h remoteHost) TaskBoard(closed, archived bool) (out host.TaskBoard, err error) {
+	return out, h.r.read("Host.TaskBoard", []any{closed, archived}, &out)
+}
+
+func (h remoteHost) ArchiveTask(id string) error { return h.r.write("Host.ArchiveTask", []any{id}) }
+
+func (h remoteHost) UnarchiveTask(id string) error { return h.r.write("Host.UnarchiveTask", []any{id}) }
+
+func (h remoteHost) RemoveTaskDep(id, on string) error {
+	return h.r.write("Host.RemoveTaskDep", []any{id, on})
 }
 
 var (

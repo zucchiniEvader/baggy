@@ -152,13 +152,14 @@ func TestCompactionWaitsForTheCacheToExpire(t *testing.T) {
 	if c.limit(time.Minute) != 0.8 || c.limit(10*time.Minute) != 0.4 || (&Compaction{}).limit(time.Hour) != 0.8 {
 		t.Fatal("limits")
 	}
-	// A chat at 60% of the window: left alone while the cache is warm,
-	// compacted on the first call after it expired.
+	// A chat at half the window (with the prompt and the tools, over 60%):
+	// left alone while the cache is warm, compacted on the first call after
+	// it expired.
 	now := time.Now()
 	model := &summarizing{reply: func(msgs []agent.Message) agent.Message { return say("ok") }}
 	f := setup(t, model)
 	f.team.Now = func() time.Time { return now }
-	f.team.Compaction = &Compaction{Window: func(string) int { return 10000 }, Threshold: 0.8, Cold: 0.4, Keep: 0.1, NoFlush: true}
+	f.team.Compaction = &Compaction{Window: func(string) int { return 12000 }, Threshold: 0.8, Cold: 0.4, Keep: 0.1, NoFlush: true}
 	a := f.bot(t, "A")
 	dm, _ := f.st.DMOf(a.ID)
 	for i := 0; i < 3; i++ { // about 2000 tokens each

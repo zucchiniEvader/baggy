@@ -147,7 +147,7 @@ func main() {
 	}()
 	a.applyPrefs()
 	if local != nil { // the window takes events now, pending until it is up
-		local.Team.StartRoutines(context.Background())
+		local.Start()
 	}
 	// Updates: MyGo's update window in native UI, a check a day; the menu's
 	// Check for Updates… and Settings' About check at once.

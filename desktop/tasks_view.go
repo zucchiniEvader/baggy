@@ -68,7 +68,7 @@ func (a *app) tasksButton(c *ui.Context, ch store.Chat) {
 		a.tasksOpen = false
 		return
 	}
-	btn := ui.ButtonBase(c.Key("tasks")).Height(compactHeight).Padding(0, 8).Gap(5).Radius(rowRadius).AlignItems(ui.Center).Label(L("Tasks (%d)", n)).Tooltip(L("Commands, delegated tasks and Claude Code running in this chat")).Shrink(0)
+	btn := ui.ButtonBase(c.Key("tasks")).Height(compactHeight).Padding(0, 8).Gap(5).Radius(rowRadius).AlignItems(ui.Center).Label(L("Running (%d)", n)).Tooltip(L("Commands, delegated tasks and Claude Code running in this chat")).Shrink(0)
 	styleButton(btn, c.Theme(), ghost, false)
 	btn.Children(func() {
 		ui.Icon(c, iconTerminal).FontSize(iconSize)

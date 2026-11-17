@@ -33,6 +33,8 @@ type app struct {
 	byID  map[string]store.Bot
 	chats []store.Chat
 	sel   string // the chat shown
+	page  string // "" for the chat, pageTasks for the Tasks page
+	board boardPage
 	views map[string]*chatView
 	busy  map[string]bool
 	// runFrom is, by chat, the newest message as its run started: what the
@@ -70,6 +72,7 @@ type app struct {
 	palette    *paletteState
 	memSheet   *memoryForm
 	routine    *routineSheet
+	task       *taskSheet
 	setup      *setup
 	approvals  *approvals
 	prefs      *prefs
@@ -213,6 +216,7 @@ func (a *app) view(id string) *chatView {
 func (v *chatView) notice(text string) { v.rows = append(v.rows, row{kind: rowNotice, text: text}) }
 
 func (a *app) selectChat(id string) {
+	a.page = ""
 	a.sel = id
 	a.view(id).focus = true
 	a.markRead()
@@ -238,7 +242,10 @@ func (a *app) apply(e team.Event) {
 	case team.EventChanged:
 		a.reload()
 		return
-	case team.EventDelegation: // Running tasks draws it as it stands
+	case team.EventDelegation: // Running tasks draws them as they stand
+		return
+	case team.EventTask: // the task sheet draws it as it stands; the board is read again
+		a.board.stale()
 		return
 	case team.EventApproval:
 		if e.Agent.Call != nil {

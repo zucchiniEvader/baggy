@@ -28,6 +28,7 @@ A chat at work has one run. A message delivered to an idle chat is stored and st
 | `pass` | `BotID` passed |
 | `changed` | bots or chats changed (`create_bot`, `hand_off`) |
 | `delegation` | a delegation of `BotID`'s in the chat started, moved on or ended (`Delegations`) |
+| `task` | a task that came from the chat, done by `BotID`, changed: its status, a run, its timeline (`tasks.md`) |
 | `error` | `Err` |
 
 Every message a turn produces is stored on its `message_end`, with the turn id; a failed model resolution is stored as an error reply.
@@ -39,6 +40,8 @@ Its bot answers. A message sent while it works goes to the run's steering queue 
 ## Working folder
 
 A bot's tools (files, search, shell, terminal sessions, routine checks) run in `Store.WorkDir(bot)`: its `Workdir`, a folder of the user's such as a project (`~` is the home folder), else its own workspace. Its memory and the files attached to its chats stay in its workspace either way. The store refuses a working folder that is not a full path or not a folder.
+
+A group can have a project folder (`Chat.Folder`, `Store.SetGroupFolder`, refused on the same terms, after `../eta`'s projects): then every member's tools run there in that group (`Store.ChatDir(bot, chat)`, used by turns, delegation and Review), whatever its own working folder, the group's prompt says so, and a task whose chat is the group (made there, or taken on from an assignment given there) works there unless told otherwise. Without one, each member works in its own folder as before.
 
 ## Attachments
 
@@ -54,7 +57,7 @@ With `Routing` on (the desktop's), a round does not offer every member a turn. T
 
 `Project(entries, bot, bots)` is the chat from the newest `compaction` entry on: the bot's own messages as they are; the user's as user messages, the first `@Name` of each mention followed by `(id …)` and a reply prefixed `[Replying to your message: "…"]` (or `their earlier message`, or `Scout's message`), and a line per attached file after the text (see Attachments); a `message_bot` delivery as `[Message from Chef (id …) via message_bot; your reply goes back to it by itself]`; other bots' replies as user messages `[Name]: text`, without their tool calls, results, or failed turns.
 
-`SystemPrompt` is the bot's description, then who and where it is (its id and working folder, and its own folder with its memory when that is another), the chat (a DM, or the group's members in turn order with "you" and "owner", its description, and how the room works), the user's other bots with their first description line, and when to use `create_bot`. It changes only when those do, so the provider's prompt cache holds.
+`SystemPrompt` is the bot's description, then who and where it is (its id and working folder, and its own folder with its memory when that is another), the chat (a DM, or the group's members in turn order with "you" and "owner", its description, its project folder, and how the room works), the user's other bots with their first description line, and when to use `create_bot`. It changes only when those do, so the provider's prompt cache holds.
 
 An app built on the team frames its bots its own way with `Team.Prompt`, which stands in for `SystemPrompt` (commands, routines, plugins and memory follow it as before), and gives a bot a narrow set of tools with `Team.Allow`, which keeps a tool in a turn only when it says yes, the team's own tools and codemode included; the routines prompt goes with the `routines` tool.
 
@@ -80,6 +83,10 @@ With `Memory` on, a turn gets `MemoryTools` (`memory_update`, `memory_log`, `rec
 ## Claude Code
 
 With `ClaudeCode` set (a `claudecode.Manager`), a bot with `Bot.ClaudeCode` on gets `claude_code`, `claude_code_status` and `claude_code_stop` and a Claude Code section in its system prompt; a run's end wakes the bot with its report, and Claude Code's requests to use a tool go through `Approve` as calls named `claude_code:<tool>`: see `claude-code.md`.
+
+## Tasks
+
+Every turn has the `tasks` tool and a Tasks section in its system prompt: work of many steps, long, or for the user to review goes into a task, done on its own in a session of its own and reported back into the chat: see `tasks.md`.
 
 ## Routines
 

@@ -25,7 +25,7 @@ func TestRunningTasks(t *testing.T) {
 	h.pump("the reply", func() bool { return h.tt.HasText("Started.") && h.idle() })
 	time.Sleep(taskDelay)
 	h.tt.Frame()
-	if err := h.tt.Click("Tasks (1)"); err != nil {
+	if err := h.tt.Click("Running (1)"); err != nil {
 		t.Fatalf("%v: %q", err, h.tt.Texts())
 	}
 	h.tt.Frame()
@@ -35,7 +35,7 @@ func TestRunningTasks(t *testing.T) {
 	h.tt.Click("Stop")
 	h.pump("the stop", func() bool { return len(h.tm.Terminals.Running("")) == 0 })
 	h.tt.Frame()
-	if h.tt.HasText("Tasks (1)") {
+	if h.tt.HasText("Running (1)") {
 		t.Fatal("task still listed")
 	}
 }

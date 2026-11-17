@@ -125,11 +125,23 @@ type Team struct {
 	// members a message calls for (Route), rather than offering every
 	// member a turn; those it mentions are offered one regardless.
 	Routing bool
+	// TaskSlots, when set, is how many task runs may work at once
+	// (DefaultTaskSlots when it gives 0).
+	TaskSlots func() int
+	// Coordinator, when set, tells the bots that coordinate rather than do
+	// tasks; IsCoordinator (Chef's template) when nil.
+	Coordinator func(store.Bot) bool
 
 	mu          sync.Mutex
 	runs        map[string]*run
 	active      sync.WaitGroup
 	delegations []*Delegation
+
+	taskMu sync.Mutex
+
+	deriveMu sync.Mutex           // one derive (tasks.go) at a time
+	live     map[string]*taskLive // task runs at work, by task
+	tasksOn  bool                 // StartTasks ran: queued runs may start
 }
 
 // run is one chat at work.
@@ -451,7 +463,7 @@ func (t *Team) turn(ctx context.Context, chat store.Chat, botID string, r *run, 
 		msgs = append(msgs, agent.Message{Role: agent.RoleUser, Parts: []agent.Part{{Kind: agent.PartText, Text: strings.Join(notes, "\n\n")}}})
 	}
 
-	ws := t.Store.WorkDir(b)
+	ws := t.Store.ChatDir(b, chat) // a group's project folder, else the bot's own
 	var tools []tool.Tool
 	if t.Tools != nil {
 		tools = t.Tools(b, ws)
@@ -467,9 +479,12 @@ func (t *Team) turn(ctx context.Context, chat store.Chat, botID string, r *run, 
 		tools = append(kept, t.Terminals.Tools(chat.ID, b.ID, ws)...)
 	}
 	tools = append(tools, t.teamTools(b, chat, r)...)
-	tools = append(tools, t.delegateTools(b, chat, r)...)
-	tools = append(tools, t.claudeCodeTools(b, chat, ws)...)
+	if !t.coordinates(b) { // a coordinator hands work out rather than doing it
+		tools = append(tools, t.delegateTools(b, chat, r)...)
+		tools = append(tools, t.claudeCodeTools(b, chat, ws)...)
+	}
 	tools = append(tools, t.routinesTool(b))
+	tools = append(tools, t.tasksTool(b, chat, r))
 	if t.Memory {
 		tools = append(tools, t.MemoryTools(b, chat)...)
 	}
@@ -495,6 +510,9 @@ func (t *Team) turn(ctx context.Context, chat store.Chat, botID string, r *run, 
 	}
 	if has(tools, "claude_code") {
 		system += "\n\n" + claudeCodePrompt
+	}
+	if has(tools, "tasks") {
+		system += "\n\n" + t.TasksPrompt(b)
 	}
 	if rs, err := t.Store.Routines(b.ID); err == nil && has(tools, "routines") {
 		system += "\n\n" + RoutinesPrompt(rs, t.now())

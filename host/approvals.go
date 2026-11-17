@@ -150,7 +150,7 @@ func (h *Host) approve(ctx context.Context, b store.Bot, chat store.Chat, call a
 	reason := ""
 	if mode == ModeReview {
 		if m, err := h.Team.Model(b); err == nil {
-			ok, why := team.Review(ctx, m, b, h.Team.LastRequest(chat.ID), Describe(call), h.Store.WorkDir(b))
+			ok, why := team.Review(ctx, m, b, h.Team.LastRequest(chat.ID), Describe(call), h.Store.ChatDir(b, chat))
 			if ok {
 				return nil
 			}

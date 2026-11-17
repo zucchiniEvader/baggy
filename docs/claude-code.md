@@ -29,6 +29,8 @@ With `Team.ClaudeCode` set, a bot whose `Bot.ClaudeCode` is on gets three tools 
 
 When a run ends by itself after the call returned, the report (`ClaudeCodeReport`: a first line on how it ended, how long and how many steps, which is all the desktop shows of it; then the result) is delivered into the chat from `store.System`, which starts a turn, as a background command's end does. A stopped run tells no one. Every end keeps the session for the next task (`SetClaudeSession`).
 
+A task whose coding goes to Claude Code has its own `claude_code`, which waits for the run to end and keeps the session on the task rather than per chat (docs/tasks.md).
+
 Each `can_use_tool` goes through `Team.Approve` as a call named `claude_code:` plus the tool (`ClaudeCodeCall`), its input the arguments, for the bot and the chat that started the run.
 
 ## On the desktop

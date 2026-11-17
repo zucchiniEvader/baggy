@@ -1278,9 +1278,10 @@ func TestDelegationInRunningTasks(t *testing.T) {
 		return agent.Message{StopReason: agent.StopToolUse, Parts: []agent.Part{{Kind: agent.PartToolCall, CallID: "d1", Name: "delegate",
 			Args: json.RawMessage(`{"tasks":[{"title":"Dig","brief":"dig in"}]}`)}}}
 	}))
+	h.tm.Coordinator = func(store.Bot) bool { return false } // the seeded Chef delegates here
 	h.send("look into it")
 	h.pump("the task", func() bool { return h.tt.HasText("on it") && len(h.tm.Delegations("")) == 1 })
-	if err := h.tt.Click("Tasks (1)"); err != nil {
+	if err := h.tt.Click("Running (1)"); err != nil {
 		t.Fatal(err)
 	}
 	h.pump("the delegation", func() bool { return h.tt.HasText("Dig") })
@@ -1461,5 +1462,267 @@ func TestEditsReachThePhone(t *testing.T) {
 	h.a.selectChat(dm.ID)
 	if len(told) != 1 || told[0] != dm.ID {
 		t.Fatalf("read: told %v", told)
+	}
+}
+
+func TestTaskInspectorAndSheet(t *testing.T) {
+	h := newHarness(t, script(func(bot string, msgs []agent.Message) agent.Message {
+		if strings.HasPrefix(msgText(msgs[0]), "Task #") { // the task's run
+			if msgs[len(msgs)-1].Role == agent.RoleTool {
+				return say("")
+			}
+			raw, _ := json.Marshal(map[string]string{"outcome": "done", "summary": "Wrote notes.md."})
+			return agent.Message{StopReason: agent.StopToolUse, Parts: []agent.Part{{Kind: agent.PartToolCall, CallID: store.NewID("call"), Name: "finish_task", Args: raw}}}
+		}
+		return say("Noted.")
+	}))
+	h.tm.StartTasks()
+	chef := h.a.bots[0]
+	if _, err := h.tm.CreateTask(team.TaskSpec{Title: "X", Brief: "x", Bot: chef.ID, CreatedBy: store.User}); err == nil {
+		t.Fatal("Chef, who coordinates, took on a task")
+	}
+	h.a.inspector = true
+	h.tt.Frame()
+	h.tt.Advance(250 * time.Millisecond)
+	h.tt.Frame()
+	if !h.tt.HasText("Chef does no tasks itself: it assigns them to teammates, and their reports come back to it.") {
+		t.Fatalf("Chef's tasks: %q", h.tt.Texts())
+	}
+	writer, err := h.st.CreateBot(store.Bot{Name: "Writer", Description: "Writes."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dm, _ := h.st.DMOf(writer.ID)
+	k, err := h.tm.CreateTask(team.TaskSpec{Title: "Notes", Brief: "Write notes.md", Bot: writer.ID, CreatedBy: store.User, Chat: dm.ID, Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.a.reload()
+	h.a.selectChat(dm.ID)
+	h.pump("the review", func() bool { return h.idle() && h.tt.HasText("#1 Notes") && h.tt.HasText("Ready for review") })
+	h.tt.Click("Notes")
+	h.tt.Frame()
+	if h.a.task == nil || !h.tt.HasText("Wrote notes.md.") || !h.tt.HasText("Accept") {
+		t.Fatalf("no sheet: %q", h.tt.Texts())
+	}
+	h.tt.Click("Accept")
+	h.tt.Frame()
+	if got, _ := h.st.Task(k.ID); got.Status != store.TaskDone {
+		t.Fatalf("accepted task is %s", got.Status)
+	}
+}
+
+func msgText(m agent.Message) string {
+	var b strings.Builder
+	for _, p := range m.Parts {
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}
+
+// A stage's sheet lays its subtasks out in steps; a row opens that task,
+// whose sheet names its stage and what it waits for.
+func TestTaskSheetShowsThePlan(t *testing.T) {
+	h := newHarness(t, script(func(bot string, msgs []agent.Message) agent.Message { return say("Noted.") }))
+	writer, _ := h.st.CreateBot(store.Bot{Name: "Writer", Description: "Writes."})
+	dm, _ := h.st.DMOf(writer.ID)
+	spec := func(title, parent string, deps ...string) store.Task {
+		s := team.TaskSpec{Title: title, Brief: title, Bot: writer.ID, CreatedBy: store.User, Chat: dm.ID, Parent: parent}
+		for _, d := range deps {
+			s.DependsOn = append(s.DependsOn, team.DepSpec{Task: d})
+		}
+		k, err := h.tm.CreateTask(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	stage := spec("Stage", "")
+	spec("Draft", "#1")
+	spec("Facts", "#1")
+	spec("Polish", "#1", "#2", "#3")
+	h.a.reload()
+	h.a.selectChat(dm.ID)
+	h.a.task = &taskSheet{open: true, id: stage.ID}
+	h.tt.Frame()
+	for _, want := range []string{"Step 1 · side by side", "Step 2 · after step 1", "#2 Draft", "#3 Facts", "#4 Polish"} {
+		if !h.tt.HasText(want) {
+			t.Fatalf("no %q: %q", want, h.tt.Texts())
+		}
+	}
+	h.tt.Click("Polish")
+	h.tt.Frame()
+	if !h.tt.HasText("Part of") || !h.tt.HasText("Waits for") || !h.tt.HasText("#1 Stage") {
+		t.Fatalf("Polish's sheet: %q", h.tt.Texts())
+	}
+}
+
+// The sidebar's Tasks counts what waits on the user and opens the Tasks
+// page: the list by status, the plan by stage and step; a row opens the
+// task, a chat takes the window back.
+func TestTasksPage(t *testing.T) {
+	h := newHarness(t, script(func(bot string, msgs []agent.Message) agent.Message { return say("Noted.") }))
+	writer, _ := h.st.CreateBot(store.Bot{Name: "Writer", Description: "Writes."})
+	dm, _ := h.st.DMOf(writer.ID)
+	mk := func(title, parent string, deps ...string) store.Task {
+		s := team.TaskSpec{Title: title, Brief: title, Bot: writer.ID, CreatedBy: store.User, Chat: dm.ID, Parent: parent}
+		for _, d := range deps {
+			s.DependsOn = append(s.DependsOn, team.DepSpec{Task: d})
+		}
+		k, err := h.tm.CreateTask(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	mk("Stage", "")
+	mk("Draft", "#1")
+	mk("Facts", "#1")
+	mk("Polish", "#1", "#2", "#3")
+	loose := mk("Loose", "")
+	loose.Status = store.TaskReview
+	h.st.UpdateTask(loose)
+	h.a.reload()
+	h.a.selectChat(dm.ID)
+	h.a.board.stale()
+	h.tt.Frame()
+	if !h.tt.HasText("1") || h.a.page != "" {
+		t.Fatalf("sidebar: %q", h.tt.Texts())
+	}
+	if err := h.tt.Click("Tasks"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if h.a.page != pageTasks {
+		t.Fatalf("the page is %q", h.a.page)
+	}
+	for _, want := range []string{"1 waiting on you", "Ready for review", "#5 Loose", "Backlog", "#4 Polish"} {
+		if !h.tt.HasText(want) {
+			t.Fatalf("list: no %q in %q", want, h.tt.Texts())
+		}
+	}
+	h.tt.Click("Plan")
+	h.tt.Frame()
+	for _, want := range []string{"#1 Stage", "Step 1 · side by side", "Step 2 · after step 1", "Not part of a stage", "#5 Loose"} {
+		if !h.tt.HasText(want) {
+			t.Fatalf("plan: no %q in %q", want, h.tt.Texts())
+		}
+	}
+	h.tt.Click("Polish")
+	h.tt.Frame()
+	if h.a.task == nil || !h.tt.HasText("Waits for") {
+		t.Fatalf("no sheet: %q", h.tt.Texts())
+	}
+	h.a.task.open = false
+	h.tt.Frame()
+	h.a.selectChat(dm.ID)
+	h.tt.Frame()
+	if h.a.page != "" || h.tt.HasText("Not part of a stage") {
+		t.Fatal("a chat should take the window back")
+	}
+}
+
+// A group's project folder is set in its sheet, refused when it is not
+// there, and shown in the title bar and the inspector.
+func TestGroupProjectFolder(t *testing.T) {
+	h := newHarness(t, script(func(bot string, msgs []agent.Message) agent.Message { return say("Noted.") }))
+	g, err := h.st.CreateGroup("Proj", "", []string{h.a.bots[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.a.reload()
+	h.a.selectChat(g.ID)
+	h.a.inspector = true
+	h.tt.Frame()
+	h.tt.Advance(250 * time.Millisecond)
+	h.tt.Frame()
+	if !h.tt.HasText("No project folder: each member works in its own. Edit the group to give it one.") {
+		t.Fatalf("inspector: %q", h.tt.Texts())
+	}
+	ch := *h.a.chat(g.ID)
+	h.a.editGroup(ch)
+	h.a.groupSheet.folder = "/no/such/folder/here"
+	h.tt.Frame()
+	h.tt.Click("Save")
+	h.tt.Frame()
+	if h.a.groupSheet == nil || !h.a.groupSheet.open || h.a.groupSheet.err == "" {
+		t.Fatal("a folder that is not there should be refused")
+	}
+	dir := t.TempDir()
+	h.a.groupSheet.folder = dir
+	h.tt.Click("Save")
+	h.tt.Frame()
+	h.tt.Frame()
+	if got, _ := h.st.Chat(g.ID); got.Folder != dir {
+		t.Fatalf("folder %q", got.Folder)
+	}
+	if !h.tt.HasText(dir) || !h.tt.HasText("Every member's tools run here in this group, and its tasks work here.") {
+		t.Fatalf("no folder shown: %q", h.tt.Texts())
+	}
+}
+
+// A done task is archived from its sheet and leaves the board; Show
+// Archived brings it into view, and Unarchive back.
+func TestTaskArchiveFromTheSheet(t *testing.T) {
+	h := newHarness(t, script(func(bot string, msgs []agent.Message) agent.Message { return say("Noted.") }))
+	writer, _ := h.st.CreateBot(store.Bot{Name: "Writer", Description: "Writes."})
+	k, err := h.tm.CreateTask(team.TaskSpec{Title: "Old", Brief: "old", Bot: writer.ID, CreatedBy: store.User})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.tm.SetTaskStatus(k.ID, store.TaskDone, store.User)
+	h.a.reload()
+	h.a.page = pageTasks
+	h.a.board.closed = true
+	h.a.board.stale()
+	h.tt.Frame()
+	h.tt.Click("Old")
+	h.tt.Frame()
+	if err := h.tt.Click("Archive"); err != nil {
+		t.Fatal(err)
+	}
+	h.pump("archived", func() bool { got, _ := h.st.Task(k.ID); return got.Archived != 0 })
+	h.a.task.open = false
+	h.a.board.stale()
+	h.tt.Frame()
+	if h.tt.HasText("#1 Old") {
+		t.Fatal("an archived task should leave the board")
+	}
+	h.a.board.stowed = true
+	h.tt.Frame()
+	if !h.tt.HasText("#1 Old") {
+		t.Fatalf("Show Archived: %q", h.tt.Texts())
+	}
+	if err := h.tm.UnarchiveTask(k.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The sidebar's Routines lists every bot's routines, on ones first; its
+// switch pauses one.
+func TestRoutinesPage(t *testing.T) {
+	h := newHarness(t, script(func(bot string, msgs []agent.Message) agent.Message { return say("Noted.") }))
+	chef := h.a.bots[0]
+	writer, _ := h.st.CreateBot(store.Bot{Name: "Writer", Description: "Writes."})
+	h.st.SaveRoutine(store.Routine{BotID: chef.ID, Name: "Brief", Prompt: "Brief me", Schedule: "every 1h", Enabled: true})
+	r, _ := h.st.SaveRoutine(store.Routine{BotID: writer.ID, Name: "Digest", Prompt: "Digest", Schedule: "0 8 * * 1-5", Timezone: "UTC", Enabled: true})
+	h.a.reload()
+	h.tt.Frame()
+	if err := h.tt.Click("Routines"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if h.a.page != pageRoutines || !h.tt.HasText("Brief") || !h.tt.HasText("Digest") || h.tt.HasText("Paused") {
+		t.Fatalf("page %q: %q", h.a.page, h.tt.Texts())
+	}
+	h.a.setRoutineOn(r, false)
+	h.tt.Frame()
+	if !h.tt.HasText("Paused") {
+		t.Fatalf("no Paused group: %q", h.tt.Texts())
+	}
+	h.tt.Click("Digest")
+	h.tt.Frame()
+	if h.a.routine == nil || !h.a.routine.open {
+		t.Fatal("a row opens the routine's sheet")
 	}
 }

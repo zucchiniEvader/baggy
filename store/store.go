@@ -112,27 +112,25 @@ func move(from, to string) error {
 
 // checkWorkdir refuses a working folder that is not a full path to a
 // folder there is.
-func (s *Store) checkWorkdir(b Bot) error {
-	d := strings.TrimSpace(b.Workdir)
+func (s *Store) checkWorkdir(b Bot) error { return CheckFolder(strings.TrimSpace(b.Workdir)) }
+
+// CheckFolder refuses a folder that is not a full path (~ allowed) to a
+// folder that is there; "" is fine.
+func CheckFolder(d string) error {
 	if d == "" {
 		return nil
 	}
 	if d != "~" && !strings.HasPrefix(d, "~/") && !filepath.IsAbs(d) {
-		return fmt.Errorf("the working folder %q is not a full path", d)
+		return fmt.Errorf("the folder %q is not a full path", d)
 	}
-	if info, err := os.Stat(s.WorkDir(b)); err != nil || !info.IsDir() {
+	if info, err := os.Stat(ExpandHome(d)); err != nil || !info.IsDir() {
 		return fmt.Errorf("there is no folder %s", d)
 	}
 	return nil
 }
 
-// WorkDir is where a bot's tools run: its Workdir, ~ read as the home
-// folder, else its workspace.
-func (s *Store) WorkDir(b Bot) string {
-	d := strings.TrimSpace(b.Workdir)
-	if d == "" {
-		return s.Workspace(b.ID)
-	}
+// ExpandHome reads a leading ~ as the home folder.
+func ExpandHome(d string) string {
 	if home, err := os.UserHomeDir(); err == nil {
 		if d == "~" {
 			return home
@@ -142,6 +140,16 @@ func (s *Store) WorkDir(b Bot) string {
 		}
 	}
 	return d
+}
+
+// WorkDir is where a bot's tools run: its Workdir, ~ read as the home
+// folder, else its workspace.
+func (s *Store) WorkDir(b Bot) string {
+	d := strings.TrimSpace(b.Workdir)
+	if d == "" {
+		return s.Workspace(b.ID)
+	}
+	return ExpandHome(d)
 }
 
 var migrations = []string{`
@@ -216,7 +224,73 @@ CREATE TABLE claude_sessions (
 	dir TEXT NOT NULL, session TEXT NOT NULL, updated INTEGER NOT NULL,
 	PRIMARY KEY (chat_id, bot_id, dir)
 );
-`}
+`, `
+CREATE TABLE tasks (
+	id TEXT PRIMARY KEY, num INTEGER NOT NULL UNIQUE,
+	title TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL,
+	bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+	created_by TEXT NOT NULL, chat_id TEXT NOT NULL DEFAULT '',
+	dir TEXT NOT NULL DEFAULT '', repo TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '',
+	claude_code INTEGER NOT NULL DEFAULT 0, session TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	created INTEGER NOT NULL, updated INTEGER NOT NULL
+);
+CREATE TABLE task_runs (
+	id TEXT PRIMARY KEY,
+	task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', continues TEXT NOT NULL DEFAULT '',
+	created INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
+	steps INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX task_runs_task ON task_runs(task_id, created);
+CREATE TABLE task_events (
+	task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	seq INTEGER NOT NULL, author TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+	created INTEGER NOT NULL,
+	PRIMARY KEY (task_id, seq)
+);
+CREATE TABLE task_messages (
+	task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	seq INTEGER NOT NULL, body TEXT NOT NULL,
+	PRIMARY KEY (task_id, seq)
+);
+`, `
+ALTER TABLE tasks ADD COLUMN assigned_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN assignment TEXT NOT NULL DEFAULT '';
+CREATE TABLE task_assignments (
+	id TEXT PRIMARY KEY,
+	by_bot TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+	to_bot TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+	chat_id TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL
+);
+`,
+	// Chef coordinates now: a Chef whose description the user never changed
+	// gets the new one.
+	`UPDATE bots SET description = ` + sqlText(ChefDescription) + ` WHERE template = 'chef' AND description = ` + sqlText(oldChefDescription) + `;`,
+	// The task graph (docs/tasks.md): a task is part of another (parent),
+	// and waits for others (task_deps). The rules are team/graph.go's.
+	`
+ALTER TABLE tasks ADD COLUMN parent TEXT NOT NULL DEFAULT '';
+CREATE INDEX tasks_parent ON tasks(parent) WHERE parent != '';
+CREATE TABLE task_deps (
+	task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	depends_on TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	require_done INTEGER NOT NULL DEFAULT 0,
+	created INTEGER NOT NULL,
+	PRIMARY KEY (task_id, depends_on),
+	CHECK (task_id != depends_on)
+);
+CREATE INDEX task_deps_target ON task_deps(depends_on);
+`,
+	// A group's project folder (Chat.Folder).
+	`ALTER TABLE chats ADD COLUMN folder TEXT NOT NULL DEFAULT '';`,
+	// A task put away (docs/tasks.md): when, and by whom ("auto", the user,
+	// a bot); 0 while it is on the board.
+	`
+ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN archived_by TEXT NOT NULL DEFAULT '';
+`,
+}
 
 func (s *Store) migrate() error {
 	var v int

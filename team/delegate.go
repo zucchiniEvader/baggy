@@ -283,7 +283,7 @@ func (t *Team) work1(ctx context.Context, d *Delegation, k *Task, b, role store.
 		finish("failed", err.Error())
 		return
 	}
-	ws := t.Store.WorkDir(role)
+	ws := t.Store.ChatDir(role, chat)
 	var tools []tool.Tool
 	if t.Tools != nil {
 		tools = t.Tools(role, ws)

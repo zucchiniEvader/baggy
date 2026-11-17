@@ -39,6 +39,7 @@ type Store interface {
 	RemoveMember(chatID, botID string) error
 	SetOwner(chatID, botID string) error
 	SetGroupInfo(chatID, title, description string) error
+	SetGroupFolder(chatID, folder string) error
 	DeleteChat(chatID string) error
 	Messages(chatID string, after int64) ([]store.Entry, error)
 	Entry(chatID string, seq int64) (store.Entry, error)
@@ -77,6 +78,19 @@ type Runtime interface {
 	CheckServer(s mcp.Server) host.ServerCheck
 	Memory(botID string) host.Memory
 	SaveMemory(botID, was, text string) error
+	TaskList(botID string, all bool) ([]store.Task, error)
+	TaskDetail(id string) (host.TaskDetail, error)
+	CommentTask(id, text string) error
+	SetTaskStatus(id, status string) error
+	StopTask(id string) error
+	RerunTask(id string) error
+	DeleteTask(id string) error
+	SetTaskParent(id, parent string) error
+	AddTaskDep(id, on string, requireDone bool) error
+	RemoveTaskDep(id, on string) error
+	TaskBoard(closed, archived bool) (host.TaskBoard, error)
+	ArchiveTask(id string) error
+	UnarchiveTask(id string) error
 }
 
 var (

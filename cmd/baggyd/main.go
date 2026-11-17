@@ -12,7 +12,6 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -110,7 +109,7 @@ func main() {
 		h.Close()
 		log.Fatal(err)
 	}
-	h.Team.StartRoutines(context.Background())
+	h.Start()
 	_, p, _ := net.SplitHostPort(addr)
 	pn, _ := strconv.Atoi(p)
 	fmt.Printf("Baggy %s on %s, data in %s\n", version, addr, *data)

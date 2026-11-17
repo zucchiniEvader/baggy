@@ -251,6 +251,9 @@ func SystemPrompt(b store.Bot, chat store.Chat, bots []store.Bot, workdir, works
 		if d := strings.TrimSpace(chat.Description); d != "" {
 			s.WriteString("The group is for: " + d + "\n")
 		}
+		if f := strings.TrimSpace(chat.Folder); f != "" {
+			s.WriteString("The group works on the project in " + f + ": every member's tools run there in this group, and tasks made here work there unless told otherwise.\n")
+		}
 		s.WriteString("The owner holds the work: it answers for the outcome and may hand it to another member with hand_off. " +
 			"Other members' words reach you as user messages that start with their name in brackets. " +
 			"When you are offered a turn, reply to the group, or answer PASS alone when you have nothing new to add. " +

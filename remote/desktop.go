@@ -21,7 +21,7 @@ var StoreCalls = []string{
 	"SaveProvider", "Providers", "Provider", "DeleteProvider",
 	"CreateBot", "UpdateBot", "SaveAvatar", "Bot", "Bots", "DeleteBot",
 	"SaveRoutine", "Routine", "Routines", "DeleteRoutine",
-	"Chat", "Chats", "DMOf", "CreateGroup", "AddMember", "RemoveMember", "SetOwner", "SetGroupInfo", "DeleteChat",
+	"Chat", "Chats", "DMOf", "CreateGroup", "AddMember", "RemoveMember", "SetOwner", "SetGroupInfo", "SetGroupFolder", "DeleteChat",
 	"Append", "Messages", "Entry", "MarkRead", "Unread", "SetPinned", "Previews",
 }
 
@@ -37,6 +37,7 @@ var HostCalls = []string{
 	"Tasks", "StopShell", "BackgroundShell", "StopClaude", "StopDelegation",
 	"Plugins", "CheckPlugins", "PluginsError", "RestartPlugins", "SaveServer", "DeleteServer", "CheckServer",
 	"Memory", "SaveMemory",
+	"TaskList", "TaskDetail", "CommentTask", "SetTaskStatus", "StopTask", "RerunTask", "DeleteTask", "SetTaskParent", "AddTaskDep", "RemoveTaskDep", "TaskBoard", "ArchiveTask", "UnarchiveTask",
 }
 
 // Call is a method call as it crosses: "Store.Bots" or "Host.Snapshot",

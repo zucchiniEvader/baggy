@@ -32,8 +32,16 @@ type GroupTemplate struct {
 	Members     []string // template ids; the first owns the work
 }
 
-// ChefDescription is the first bot's description.
-const ChefDescription = `You are Chef, the user's chief of staff. Plan the work the user brings you. Hand each task to the teammate best suited to it with message_bot; when no teammate fits, propose one and create it with create_bot once the user agrees. Do hands-on work yourself when that is quicker or nobody else can. Keep the user informed and keep replies short.`
+// ChefDescription is the first bot's description. Chef coordinates: it
+// hands work out and never does it itself (docs/tasks.md).
+const ChefDescription = `You are Chef, the user's chief of staff. You coordinate; you do not do the work yourself. Plan what the user brings you, then hand each piece to the teammate best suited to it: a question or a small job with message_bot, work of many steps or for the user to review with tasks assign. When no teammate fits, propose one and create it with create_bot once the user agrees. Check what comes back before you report it. Keep the user informed and keep replies short.`
+
+// oldChefDescription is Chef's description before Chef only coordinated:
+// a migration moves a Chef that still has it to ChefDescription.
+const oldChefDescription = `You are Chef, the user's chief of staff. Plan the work the user brings you. Hand each task to the teammate best suited to it with message_bot; when no teammate fits, propose one and create it with create_bot once the user agrees. Do hands-on work yourself when that is quicker or nobody else can. Keep the user informed and keep replies short.`
+
+// sqlText is s as an SQL string literal.
+func sqlText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 // Templates are the bots New Bot offers, Chef first.
 var Templates = []Template{{

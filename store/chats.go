@@ -35,6 +35,10 @@ type Chat struct {
 	Updated     int64    `json:"updated"`  // last message
 	ReadSeq     int64    `json:"read_seq"` // the newest message the user has seen
 	Pinned      int64    `json:"pinned"`   // when the user pinned it; 0 when not
+	// Folder is a group's project folder (~ allowed): every member's tools
+	// run there in the group, and its tasks work there. "" for none: each
+	// member works in its own folder.
+	Folder string `json:"folder"`
 }
 
 func (s *Store) Chat(id string) (Chat, error) {
@@ -74,14 +78,14 @@ func (s *Store) ChatsOf(botID string) ([]Chat, error) {
 }
 
 func (s *Store) queryChats(where string, args ...any) ([]Chat, error) {
-	rows, err := s.db.Query(`SELECT id, kind, title, description, owner, created, updated, read_seq, pinned FROM chats `+where, args...)
+	rows, err := s.db.Query(`SELECT id, kind, title, description, owner, created, updated, read_seq, pinned, folder FROM chats `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	var out []Chat
 	for rows.Next() {
 		var c Chat
-		if err := rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Description, &c.Owner, &c.Created, &c.Updated, &c.ReadSeq, &c.Pinned); err != nil {
+		if err := rows.Scan(&c.ID, &c.Kind, &c.Title, &c.Description, &c.Owner, &c.Created, &c.Updated, &c.ReadSeq, &c.Pinned, &c.Folder); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -249,6 +253,29 @@ func (s *Store) SetGroupInfo(chatID, title, description string) error {
 	}
 	_, err := s.db.Exec(`UPDATE chats SET title = ?, description = ? WHERE id = ?`, strings.TrimSpace(title), description, chatID)
 	return err
+}
+
+// SetGroupFolder sets a group's project folder: a full path to a folder
+// that is there (~ allowed), or "" for none.
+func (s *Store) SetGroupFolder(chatID, folder string) error {
+	if _, err := s.group(chatID); err != nil {
+		return err
+	}
+	folder = strings.TrimSpace(folder)
+	if err := CheckFolder(folder); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE chats SET folder = ? WHERE id = ?`, folder, chatID)
+	return err
+}
+
+// ChatDir is where a bot's tools run in a chat: the group's folder when it
+// has one, else the bot's own working folder.
+func (s *Store) ChatDir(b Bot, ch Chat) string {
+	if ch.Kind == Group && strings.TrimSpace(ch.Folder) != "" {
+		return ExpandHome(strings.TrimSpace(ch.Folder))
+	}
+	return s.WorkDir(b)
 }
 
 // DeleteChat removes a group and its messages. A DM goes only with its bot.

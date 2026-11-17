@@ -12,6 +12,7 @@ import (
 	"github.com/zucchiniEvader/baggy/agent"
 	"github.com/zucchiniEvader/baggy/claudecode"
 	"github.com/zucchiniEvader/baggy/host"
+	"github.com/zucchiniEvader/baggy/store"
 	"github.com/zucchiniEvader/baggy/team"
 )
 
@@ -38,6 +39,7 @@ func TestClaudeCodeApproval(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "claude")
 	os.WriteFile(bin, []byte(fakeClaude), 0o755)
+	h.tm.Coordinator = func(store.Bot) bool { return false } // the seeded Chef codes here
 	h.tm.ClaudeCode = claudecode.NewManager()
 	h.tm.ClaudeCode.Command = bin
 	defer h.tm.ClaudeCode.StopAll()

@@ -6,13 +6,14 @@
 | --- | --- |
 | `providers` | `store.Provider`: id, name, `api` (`connect.Anthropic`, `Chat`, `Responses`), base URL, API key, models (JSON list, the first is the default), options (`replay_reasoning`, `encrypted_reasoning`) |
 | `bots` | `store.Bot`: id, name, description (its system prompt), provider id (empty: the default), model (empty: the provider's first), thinking level, look (an icon name, kept in the `emoji` column), its avatar's color (a name; empty: one its id picks), its working folder (`Workdir`, empty for its workspace; `WorkDir(bot)` is the folder its tools run in, and creating or updating a bot refuses one that is not a full path to a folder), its avatar picture (`Avatar`, a file in `dir/avatars/` written by `SaveAvatar` under a new name each time; `UpdateBot` and `DeleteBot` remove the one it replaces), whether it hands coding tasks to Claude Code (`ClaudeCode`, the `claude_code` column), and the template it was made from (`Template`, set once when created; Chef's, `chef`, given to a bot named Chef by the migration that added it) |
-| `chats` | `store.Chat`: id, kind (`dm` or `group`), title and description (groups), owner, created, updated (the last message), read mark (`ReadSeq`), when the user pinned it (`Pinned`, 0 when not; `SetPinned`) |
+| `chats` | `store.Chat`: id, kind (`dm` or `group`), title and description (groups), owner, created, updated (the last message), read mark (`ReadSeq`), when the user pinned it (`Pinned`, 0 when not; `SetPinned`), a group's project folder (`Folder`; `SetGroupFolder`, `ChatDir`) |
 | `members` | the bots of a chat in turn order |
 | `messages` | `store.Entry`: chat, sequence, author (`store.User` or a bot id), turn id, `Meta` (mentions, the quote replied to, `From`, `Hops` and `ReplyIn` (the chat the answer goes back to) for `message_bot`, the attached `Files`), the `agent.Message` as JSON, created |
 | `routines` | `store.Routine` (`routines.md`) |
 | `script_store` | codemode's `store`/`load` values by chat, bot and key |
+| `tasks`, `task_runs`, `task_events`, `task_messages`, `task_assignments`, `task_deps` | tasks (with the `parent` they are a subtask of), their runs (the queue), timelines, the executor's sessions, coordinators' assignments, and which task waits for which (`tasks.md`) |
 | `claude_sessions` | the Claude Code session a bot's next task continues, by chat, bot and folder (`ClaudeSession`, `SetClaudeSession`; docs/claude-code.md) |
-| `settings` | key and value: the default provider, the desktop's preferences and Always Allow rules, `seeded` |
+| `settings` | key and value: the default provider, the desktop's preferences and Always Allow rules, `seeded`, `task.last_num` |
 
 API keys sit in the providers table in plain text, as the app's config file would hold them, until a keychain is worth it.
 

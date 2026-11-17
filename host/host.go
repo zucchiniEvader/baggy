@@ -7,6 +7,7 @@
 package host
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,6 +32,7 @@ type Host struct {
 	MCPPath string
 
 	approvals approvals
+	stop      chan struct{} // closed by Close: the archiver's hourly sweep ends
 }
 
 // Options say where Open keeps its state.
@@ -43,8 +45,8 @@ type Options struct {
 
 // Open opens the store at o.Data and runs its bots: the shell and file
 // tools, codemode over the plugins of mcp.json, terminals and Claude Code.
-// Routines start with Team.StartRoutines, once what o.Emit tells is ready
-// for events. Close stops them.
+// Routines and tasks start with Start, once what o.Emit tells is ready for
+// events. Close stops them.
 func Open(o Options) (*Host, error) {
 	st, err := store.Open(o.Data)
 	if err != nil {
@@ -98,6 +100,7 @@ func New(st *store.Store, tm *team.Team) *Host {
 	h := &Host{Store: st, Team: tm}
 	h.approvals.waiting = map[string]*waiting{}
 	tm.Approve = h.approve
+	tm.TaskSlots = h.taskSlots
 	if tm.Compaction != nil {
 		tm.Compaction.Policy = h.Policy
 	}
@@ -107,6 +110,11 @@ func New(st *store.Store, tm *team.Team) *Host {
 // Close stops what runs and closes the store.
 func (h *Host) Close() {
 	tm := h.Team
+	if h.stop != nil {
+		close(h.stop)
+		h.stop = nil
+	}
+	tm.StopTasks() // left as running: the next start carries them on
 	tm.StopDelegations()
 	if tm.ClaudeCode != nil {
 		tm.ClaudeCode.StopAll()
@@ -118,6 +126,15 @@ func (h *Host) Close() {
 		tm.Plugins.Close()
 	}
 	h.Store.Close()
+}
+
+// Start runs the routines and the task queue, picking up the tasks the
+// last run of the app left.
+func (h *Host) Start() {
+	h.Team.StartRoutines(context.Background())
+	h.Team.StartTasks()
+	h.stop = make(chan struct{})
+	go h.archiver(h.stop)
 }
 
 func (h *Host) emit(e team.Event) {

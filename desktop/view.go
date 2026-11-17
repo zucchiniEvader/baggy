@@ -25,7 +25,7 @@ func (a *app) root(c *ui.Context) {
 		a.sidebarPane(c)
 		a.sidebarResizer(c)
 		ui.Column(c).Grow(1).MinWidth(0).Background(p.appBg).Children(func() { a.main(c) })
-		if ch := a.chat(a.sel); ch != nil {
+		if ch := a.chat(a.sel); ch != nil && a.page == "" {
 			a.inspectorSlide(c, *ch)
 		}
 	})
@@ -33,6 +33,14 @@ func (a *app) root(c *ui.Context) {
 }
 
 func (a *app) main(c *ui.Context) {
+	switch a.page {
+	case pageTasks:
+		a.tasksPage(c)
+		return
+	case pageRoutines:
+		a.routinesPage(c)
+		return
+	}
 	ch := a.chat(a.sel)
 	if ch == nil {
 		a.toolbar(c, nil)
@@ -105,6 +113,9 @@ func (a *app) status(ch store.Chat) string {
 		var names []string
 		for _, id := range ch.Members {
 			names = append(names, a.name(id))
+		}
+		if ch.Folder != "" {
+			return ch.Folder + " · " + strings.Join(names, ", ")
 		}
 		return strings.Join(names, ", ")
 	}

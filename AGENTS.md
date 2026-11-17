@@ -32,7 +32,7 @@ provider/   Provider interface, Request, stream Events; one adapter per wire pro
   catalog/    models.dev snapshot: windows, images, prices, cost
 tool/       Tool interface and Result, argument validation, shell, file, edit, find, grep
 store/      SQLite state: providers, bots, chats, members, messages, settings (docs/store.md)
-team/       runs DMs and group rooms, projection, prompts, team tools, compaction (docs/team.md)
+team/       runs DMs and group rooms, projection, prompts, team tools, compaction (docs/team.md), tasks (docs/tasks.md)
 host/       the runtime a window works with: store, team, managers, approvals, in plain values (docs/remote.md)
 images/     pictures a model takes: upright, at most 2000×2000, HEIC on a Mac
 memory/     a bot's MEMORY.md, notes and diary, scrubbing, search (docs/memory.md)
@@ -123,5 +123,6 @@ One user, the bots on one machine (this one, or a server on the user's tailnet);
 12. **Phone.** Done: `remote` on the desktop with Settings › Phone (QR pairing, reset), the Expo iOS app: pairing, the chats, streaming replies, send and stop (docs/mobile.md). Still open: approvals from the phone, attachments, markdown, mentions and replies, notifications, Android, a run on a device.
 13. ~~Claude Code.~~ A bot hands coding tasks to the user's `claude`, signed in to their own plan: `claude_code` in the background with a report that wakes the bot, the session resumed per chat, its tool requests through the Commands approvals, the bot sheet's switch, the Engineer template, Running tasks (docs/claude-code.md).
 14. ~~Remote runtime.~~ The bots on a server of the tailnet (`baggyd`), the desktop showing them through `host` over `remote`: calls, full events, files, approvals; Settings › General › Runtime (docs/remote.md).
+15. ~~Tasks.~~ Work a bot does on its own, after `../eta`'s board: tasks in the store with their runs as the queue, timelines and sessions; `finish_task` with one nudge, comments that carry on in the same session, slots, stop, rerun, a restart carried on, git worktrees, Claude Code inside a task; Chef coordinates (after eta's Captain): it never creates or does a task, it assigns one to a teammate who takes it on, and the report comes back to Chef; the `tasks` tool, the inspector's Tasks and the task sheet; the task graph (after eta's `tasks/graph.ts`): subtasks and stages that take their status from them, dependencies the queue waits for, no cycles, worktrees that build on the branch they wait for, the sheet's steps; the Tasks page in the sidebar, with what waits on you, a list by status and a plan by stage and step (docs/tasks.md); groups with a project folder where members work and tasks run (docs/team.md); closed tasks archived once quiet; the Routines page in the sidebar. Still open: tasks on the phone, a kanban view, editing the graph by dragging on the plan.
 
 Decisions made: codemode on goja (pure Go); no ChatGPT or Grok subscription sign-in for now; SQLite through `modernc.org/sqlite`; replies drawn by MyGo's `ui/markdown` (`View`, and `Stream` while they stream), goldmark only for their plain text; API keys in the app's config file until a keychain is worth it.

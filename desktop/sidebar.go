@@ -134,6 +134,10 @@ func (a *app) sidebar(c *ui.Context) {
 		ui.Column(c).Shrink(0).Padding(0, sidebarPad, 6).Children(func() {
 			searchField(c, &a.filter, L("Search chats"), &a.filterFocus)
 		})
+		ui.Column(c).Shrink(0).Gap(1).Padding(0, sidebarPad, 4).Children(func() {
+			a.tasksNav(c)
+			a.routinesNav(c)
+		})
 		ui.Scroll(c).Grow(1).MinHeight(0).Padding(0, sidebarPad, sidebarPad).Children(func() { a.chatList(c) })
 		ui.Row(c).Shrink(0).Height(titleBarHeight).Padding(0, sidebarPad).Gap(2).AlignItems(ui.Center).Children(func() {
 			if iconButton(c, iconSettings, L("Settings (⌘,)")).Clicked() {
@@ -252,7 +256,7 @@ func (a *app) chatList(c *ui.Context) {
 			chosen = i
 		}
 	}
-	a.side.keys(box, chosen, len(list), func(i int) { a.sel = list[i].ID; a.markRead() }) // the keys stay in the list
+	a.side.keys(box, chosen, len(list), func(i int) { a.page, a.sel = "", list[i].ID; a.markRead() }) // the keys stay in the list
 	if box.Shortcut(0, ui.KeyEnter) && a.sel != "" {
 		a.view(a.sel).focus = true
 	}
@@ -270,7 +274,7 @@ func (a *app) chatList(c *ui.Context) {
 				ui.Text(c.Key("g:"+g), g).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Padding(10, 8, 4)
 			}
 			ch := ch
-			st := a.side.state(ch.ID == a.sel, focused)
+			st := a.side.state(ch.ID == a.sel && a.page == "", focused)
 			title := a.title(ch)
 			// A plain row, not a button: a click leaves the focus with the
 			// list, so the arrows go on from there.
@@ -279,8 +283,8 @@ func (a *app) chatList(c *ui.Context) {
 			if row.Pressed() || row.Clicked() {
 				a.side.keyboard = false
 				a.side.focus = true
-				if ch.ID != a.sel {
-					action = func() { a.sel = ch.ID; a.markRead() }
+				if ch.ID != a.sel || a.page != "" {
+					action = func() { a.page, a.sel = "", ch.ID; a.markRead() }
 				}
 			}
 			if st != rowPlain && a.side.reveal {

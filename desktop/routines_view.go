@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"sort"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -165,5 +167,131 @@ func (a *app) routineSheetView(c *ui.Context) {
 				}
 			})
 		})
+	})
+}
+
+// pageRoutines is the Routines page: every bot's routines in one place.
+const pageRoutines = "routines"
+
+// routinesNav is the sidebar's way to the Routines page, with how many are
+// on. Chosen, it shows in the gray: only the pointer chooses it.
+func (a *app) routinesNav(c *ui.Context) {
+	t := c.Theme()
+	rs, _ := a.st.Routines("")
+	on := 0
+	for _, r := range rs {
+		if r.Enabled {
+			on++
+		}
+	}
+	st := rowPlain
+	if a.page == pageRoutines {
+		st = rowChosen
+	}
+	row := listRow(c.Key("nav-routines"), st).Label(L("Routines"))
+	if row.Clicked() {
+		a.page = pageRoutines
+	}
+	row.Children(func() {
+		ui.Icon(c, iconClock).FontSize(iconSize).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, L("Routines")).FontSize(13).SingleLine().Grow(1).MinWidth(0)
+		if on > 0 {
+			ui.Text(c, fmt.Sprint(on)).FontSize(11).TextColor(t.TextMuted).Shrink(0).Label(L("%d on", on))
+		}
+	})
+}
+
+// routinesPage lists every bot's routines: those on by their next run,
+// then those paused. A row opens its sheet; its switch turns it on or off.
+func (a *app) routinesPage(c *ui.Context) {
+	t := c.Theme()
+	rs, _ := a.st.Routines("")
+	now := time.Now()
+	var on, off []store.Routine
+	for _, r := range rs {
+		if r.Enabled {
+			on = append(on, r)
+		} else {
+			off = append(off, r)
+		}
+	}
+	next := func(r store.Routine) time.Time {
+		n, err := team.NextRun(r)
+		if err != nil {
+			return now.Add(1 << 62)
+		}
+		return n
+	}
+	sort.SliceStable(on, func(i, j int) bool { return next(on[i]).Before(next(on[j])) })
+	bar := c.TitleBar()
+	padL := float32(16)
+	if !a.sidebarShown {
+		padL = max(bar.Left+8, 16)
+	}
+	ui.Row(c).Height(titleBarHeight).Shrink(0).Padding(0, 12+bar.Right, 0, padL).Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
+		if !a.sidebarShown {
+			a.sidebarToggle(c)
+			a.newMenu(c)
+		}
+		ui.Text(c, L("Routines")).FontSize(13).FontWeight(600).SingleLine().Shrink(0)
+		ui.Spacer(c)
+	})
+	ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).MaxWidth(860).FillWidth().Margin(0, ui.Auto).Padding(8, 24, 32).Gap(18).Children(func() {
+			if len(rs) == 0 {
+				ui.Column(c).Padding(80, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+					iconTile(c, iconClock, 40)
+					ui.Text(c, L("No routines yet. Ask a bot in chat to set one up, such as a morning brief or a weekly check.")).
+						FontSize(13).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center)
+				})
+				return
+			}
+			for _, group := range []struct {
+				title string
+				rs    []store.Routine
+			}{{L("On"), on}, {L("Paused"), off}} {
+				if len(group.rs) == 0 {
+					continue
+				}
+				ui.Column(c.Key("routines-" + group.title)).Gap(2).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 8, 4).Children(func() {
+						ui.Text(c, group.title).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
+						badge(c, fmt.Sprint(len(group.rs)))
+					})
+					for _, r := range group.rs {
+						a.routineRow(c, r, now)
+					}
+				})
+			}
+		})
+	})
+}
+
+// routineRow is a routine on the page: its bot, name, schedule and next
+// run, how its last run went, and its switch.
+func (a *app) routineRow(c *ui.Context, r store.Routine, now time.Time) {
+	t := c.Theme()
+	row := ui.Row(c.Key("page-routine-"+r.ID)).Height(48).Gap(10).AlignItems(ui.Center).Padding(0, 8).Radius(rowRadius).Label(r.Name)
+	styleRow(row, t, rowPlain)
+	if row.Clicked() {
+		a.routine = &routineSheet{open: true, id: r.ID}
+	}
+	row.Children(func() {
+		a.avatar(c, r.BotID, 24)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, r.Name).FontSize(13).SingleLine().MinWidth(0)
+			line := a.name(r.BotID) + " · " + routineLine(r, now)
+			if o := outcomeText(r.LastOutcome); o != "" && r.LastRunAt > 0 {
+				line += " · " + L("last %s, %s", stamp(now, time.UnixMilli(r.LastRunAt)), o)
+			}
+			text := ui.Text(c, line).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+			if r.LastOutcome == store.OutcomeError {
+				text.TextColor(pal(c).red)
+			}
+		})
+		on := r.Enabled
+		if ui.Switch(c.Key("page-on-"+r.ID), &on).Label(L("On")).Changed() {
+			a.setRoutineOn(r, on)
+		}
 	})
 }

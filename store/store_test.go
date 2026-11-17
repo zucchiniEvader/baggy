@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/zucchiniEvader/baggy/agent"
@@ -176,5 +177,66 @@ func TestLooksAndUnread(t *testing.T) {
 	mustDo(s.MarkRead(dm.ID))
 	if n := s.Unread(dm.ID); n != 0 || must(s.Chat(dm.ID)).ReadSeq != 4 {
 		t.Fatalf("after read %d", n)
+	}
+}
+
+func TestChefDescriptionMigration(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := s.CreateBot(Bot{Name: "Chef", Description: oldChefDescription, Template: "chef"})
+	own, _ := s.CreateBot(Bot{Name: "Boss", Description: "My own words.", Template: "chef"})
+	other, _ := s.CreateBot(Bot{Name: "Scout", Description: oldChefDescription})
+	defer s.Close()
+	ran := false
+	for _, m := range migrations {
+		if strings.Contains(m, "template = 'chef' AND description") {
+			if _, err := s.db.Exec(m); err != nil {
+				t.Fatal(err)
+			}
+			ran = true
+		}
+	}
+	if !ran {
+		t.Fatal("no migration for Chef's description")
+	}
+	for _, c := range []struct {
+		id, want string
+	}{{old.ID, ChefDescription}, {own.ID, "My own words."}, {other.ID, oldChefDescription}} {
+		if b, _ := s.Bot(c.id); b.Description != c.want {
+			t.Errorf("%s: %q", b.Name, b.Description)
+		}
+	}
+}
+
+func TestGroupFolder(t *testing.T) {
+	s := open(t)
+	b, _ := s.CreateBot(Bot{Name: "A", Description: "a"})
+	g, err := s.CreateGroup("G", "", []string{b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"relative/dir", "/no/such/folder/here"} {
+		if err := s.SetGroupFolder(g.ID, bad); err == nil {
+			t.Errorf("%q should be refused", bad)
+		}
+	}
+	dir := t.TempDir()
+	if err := s.SetGroupFolder(g.ID, dir); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = s.Chat(g.ID)
+	dm, _ := s.DMOf(b.ID)
+	if g.Folder != dir || s.ChatDir(b, g) != dir || s.ChatDir(b, dm) != s.WorkDir(b) {
+		t.Fatalf("folder %q, in the group %q, in its DM %q", g.Folder, s.ChatDir(b, g), s.ChatDir(b, dm))
+	}
+	if err := s.SetGroupFolder(dm.ID, dir); err == nil {
+		t.Error("a DM has no project folder")
+	}
+	s.SetGroupFolder(g.ID, "")
+	if g, _ = s.Chat(g.ID); s.ChatDir(b, g) != s.WorkDir(b) {
+		t.Error("with none, a member works in its own folder")
 	}
 }

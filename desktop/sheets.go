@@ -189,6 +189,20 @@ func (a *app) avatarEditor(c *ui.Context, f *botForm) {
 	})
 }
 
+// groupFolderField is a group's project folder: where every member's tools
+// run in the group, and its tasks work; none when empty.
+func (a *app) groupFolderField(c *ui.Context, f *groupForm) {
+	ui.Column(c).Gap(4).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Grow(1).MinWidth(0).Children(func() { textField(c.Key("group-folder"), &f.folder, L("None: each member works in its own")) })
+			if a.pickFolder != nil && smallButton(c.Key("pick-group-folder"), L("Choose…"), secondary).Clicked() {
+				a.pickFolder(func(path string) { f.folder = path })
+			}
+		})
+		ui.Text(c, L("Every member's tools run here in this group, and tasks made here work here.")).FontSize(11).TextColor(c.Theme().TextMuted)
+	})
+}
+
 // folderField is where a bot's tools run: a folder the user chose, or its
 // own workspace when empty.
 func (a *app) folderField(c *ui.Context, f *botForm) {
@@ -276,6 +290,7 @@ type groupForm struct {
 	open        bool
 	id          string
 	title, desc string
+	folder      string // the project folder
 	picked      map[string]bool
 	slots       []groupSlot // a template's members, before the other bots
 	err         string
@@ -293,7 +308,7 @@ func (a *app) newGroup() {
 }
 
 func (a *app) editGroup(ch store.Chat) {
-	a.groupSheet = &groupForm{open: true, id: ch.ID, title: ch.Title, desc: ch.Description}
+	a.groupSheet = &groupForm{open: true, id: ch.ID, title: ch.Title, desc: ch.Description, folder: ch.Folder}
 }
 
 func (a *app) saveGroup(f *groupForm) bool {
@@ -302,8 +317,16 @@ func (a *app) saveGroup(f *groupForm) bool {
 			f.err = err.Error()
 			return false
 		}
+		if err := a.st.SetGroupFolder(f.id, f.folder); err != nil {
+			f.err = err.Error()
+			return false
+		}
 		a.edited(f.id)
 		return true
+	}
+	if err := store.CheckFolder(strings.TrimSpace(f.folder)); err != nil && a.remote == nil {
+		f.err = err.Error() // before any bot is made for it
+		return false
 	}
 	var members []string
 	for i, s := range f.slots {
@@ -334,6 +357,14 @@ func (a *app) saveGroup(f *groupForm) bool {
 		f.err = err.Error()
 		return false
 	}
+	if strings.TrimSpace(f.folder) != "" {
+		if err := a.st.SetGroupFolder(g.ID, f.folder); err != nil {
+			f.err = L("The group is made, but its folder is not: %s", err.Error())
+			a.edited(g.ID)
+			f.id = g.ID // what is left is to edit it
+			return false
+		}
+	}
 	a.edited(g.ID)
 	a.selectChat(g.ID)
 	return true
@@ -352,6 +383,7 @@ func (a *app) groupSheetView(c *ui.Context) {
 			ui.Form(c, func() {
 				ui.Field(c, L("Name"), func() { textField(c, &f.title, L("For example Launch")).AutoFocus() })
 				ui.Field(c, L("Description"), func() { textArea(c, &f.desc, L("What the group is for; every member reads it."), 2, 6) })
+				ui.Field(c, L("Project folder"), func() { a.groupFolderField(c, f) })
 			})
 			if f.id == "" {
 				ui.Column(c).Gap(1).FocusGroup(ui.Vertical).Children(func() {
@@ -496,6 +528,12 @@ func (a *app) sheets(c *ui.Context) {
 			a.routine = nil
 		}
 	}
+	if a.task != nil {
+		a.taskSheetView(c)
+		if a.task != nil && !a.task.open {
+			a.task = nil
+		}
+	}
 	if a.memSheet != nil {
 		a.memorySheetView(c)
 		if !a.memSheet.open {
@@ -508,5 +546,5 @@ func (a *app) sheets(c *ui.Context) {
 }
 
 func (a *app) hasSheet() bool {
-	return a.botSheet != nil || a.gallery != nil || a.groupSheet != nil || a.confirm != nil || a.palette != nil || a.memSheet != nil || a.routine != nil
+	return a.botSheet != nil || a.gallery != nil || a.groupSheet != nil || a.confirm != nil || a.palette != nil || a.memSheet != nil || a.routine != nil || a.task != nil
 }

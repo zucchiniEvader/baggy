@@ -57,6 +57,18 @@ func (a *app) groupDetails(c *ui.Context, ch store.Chat) {
 		a.moreMenu(c, L("Delete Group"), func() { a.deleteChat(ch) })
 	})
 	a.about(c, "group-"+ch.ID, ch.Description)
+	inspectorSection(c, L("Project"), func() {
+		t := c.Theme()
+		if ch.Folder == "" {
+			ui.Text(c, L("No project folder: each member works in its own. Edit the group to give it one.")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).Padding(0, inspectorInset)
+			return
+		}
+		ui.Text(c, ch.Folder).FontSize(12).Selectable().Padding(0, inspectorInset)
+		ui.Text(c, L("Every member's tools run here in this group, and its tasks work here.")).FontSize(11).TextColor(t.TextMuted).Padding(0, inspectorInset)
+		if a.openFolder != nil && inspectorAction(c, "show-group-folder", iconFolder, L("Show Folder")).Clicked() {
+			a.openFolder(store.ExpandHome(ch.Folder))
+		}
+	})
 	inspectorSection(c, L("Members"), func() {
 		ui.Column(c).Gap(1).Children(func() {
 			for _, id := range ch.Members {
@@ -169,6 +181,7 @@ func (a *app) botDetails(c *ui.Context, id string) {
 	})
 	a.about(c, "bot-"+b.ID, b.Description)
 	inspectorSection(c, L("Folder"), func() { a.folderRow(c, b) })
+	a.tasksDetails(c, b)
 	a.routinesDetails(c, b)
 	a.memoryDetails(c, b)
 	if dmErr == nil {
