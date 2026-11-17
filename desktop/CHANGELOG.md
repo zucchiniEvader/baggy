@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6
+
+- Tasks: a bot can take on work that runs on its own, in the background, and report when it is done. Ask Chef for something bigger and it assigns it to the right teammate as a task; Chef coordinates and no longer does the work itself.
+- Work in steps becomes a task tree: a stage with subtasks, the ones that wait for nothing running side by side and the rest after the work they need. A stage reports once, when all of it is ready.
+- The sidebar has a Tasks page, with a list and a plan view (the steps in order, side by side ones together, the critical path marked) and a count of what needs you, and a Routines page with every bot's routines and their next runs.
+- Done and cancelled tasks leave the board after a week of quiet (3 days, 30 days or never, under More); Archive and Unarchive are in a task's sheet.
+- A group can work in a project folder: set it in the group's sheet, and its members run their commands there.
+- The chat bar's Tasks is now Running.
+- Long chats: a model with a large window is summarized at 200k tokens at most (Settings › Models › Context › At most), and chats are no longer summarized earlier than their setting says.
+
 ## 0.1.5
 
 - The bots can run on another computer, a server that is always on: install baggyd there (one line: `curl -fsSL https://github.com/zucchiniEvader/baggy/releases/latest/download/baggyd-install.sh | sh`), then paste the link it prints in Settings › General › Runtime. Baggy then shows that server's bots, chats and settings, and approvals come to this window. Both computers must be on the same Tailscale network.
